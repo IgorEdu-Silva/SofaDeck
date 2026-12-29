@@ -1,0 +1,260 @@
+from pathlib import Path
+
+import evdev
+from evdev import ecodes as e
+from PySide6.QtCore import QObject, QSocketNotifier, QTimer, Signal
+
+STEAM_VIRTUAL_PAD = (0x28DE, 0x11FF)
+NINTENDO = 0x057E
+SONY = 0x054C
+MICROSOFT = 0x045E
+SWAPPED_DRIVERS = {"xpad", "xpadneo", "microsoft"}
+STICK_THRESHOLD = 0.55
+STICK_RELEASE = 0.35
+DEADZONE = 0.18
+
+BASE_BUTTONS = {
+    e.BTN_TL: "l1",
+    e.BTN_TR: "r1",
+    e.BTN_SELECT: "select",
+    e.BTN_START: "start",
+    e.BTN_MODE: "guide",
+    e.BTN_THUMBL: "l3",
+    e.BTN_THUMBR: "r3",
+    e.BTN_DPAD_UP: "up",
+    e.BTN_DPAD_DOWN: "down",
+    e.BTN_DPAD_LEFT: "left",
+    e.BTN_DPAD_RIGHT: "right",
+}
+
+LABELS = {
+    "nintendo": {"confirm": "A", "back": "B", "west": "Y", "north": "X", "l1": "L", "r1": "R",
+                 "select": "−", "start": "+", "guide": "Home"},
+    "sony": {"confirm": "✕", "back": "○", "west": "□", "north": "△", "l1": "L1", "r1": "R1",
+             "select": "Create", "start": "Options", "guide": "PS"},
+    "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB",
+             "select": "Select", "start": "Start", "guide": "Guide"},
+}
+
+EXTRA_LABELS = {"l3": "L3", "r3": "R3", "up": "↑", "down": "↓", "left": "←", "right": "→"}
+
+
+def is_gamepad(device):
+    if (device.info.vendor, device.info.product) == STEAM_VIRTUAL_PAD:
+        return False
+    capabilities = device.capabilities(absinfo=False)
+    return e.BTN_SOUTH in capabilities.get(e.EV_KEY, []) and e.ABS_X in capabilities.get(e.EV_ABS, [])
+
+
+def driver_name(path):
+    base = Path("/sys/class/input") / Path(path).name / "device"
+    for candidate in (base / "device" / "driver", base / "driver"):
+        if candidate.exists():
+            return candidate.resolve().name
+    return ""
+
+
+class Pad(QObject):
+    pressed = Signal(str)
+    released = Signal(str)
+    lost = Signal(object)
+
+    def __init__(self, path, parent=None):
+        super().__init__(parent)
+        self.device = evdev.InputDevice(path)
+        if not is_gamepad(self.device):
+            self.device.close()
+            raise ValueError(path)
+        self.held = set()
+        self.axes = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0}
+        self.direction = None
+        self.want_grab = False
+        self.grabbed = False
+        self.muted_guide_events = 0
+        self.after_release = None
+        self.family = self._family()
+        self.buttons = self._button_map()
+        self.absinfo = dict(self.device.capabilities().get(e.EV_ABS, []))
+        self.axis_names = self._axis_map()
+        self.notifier = QSocketNotifier(self.device.fd, QSocketNotifier.Type.Read, self)
+        self.notifier.activated.connect(self._read)
+
+    def _family(self):
+        return {NINTENDO: "nintendo", SONY: "sony"}.get(self.device.info.vendor, "xbox")
+
+    def _button_map(self):
+        buttons = dict(BASE_BUTTONS)
+        swapped = self.device.info.vendor == MICROSOFT or driver_name(self.device.path) in SWAPPED_DRIVERS
+        buttons[0x133] = "west" if swapped else "north"
+        buttons[0x134] = "north" if swapped else "west"
+        nintendo = self.family == "nintendo"
+        buttons[e.BTN_SOUTH] = "back" if nintendo else "confirm"
+        buttons[e.BTN_EAST] = "confirm" if nintendo else "back"
+        return buttons
+
+    def _axis_map(self):
+        right = (e.ABS_RX, e.ABS_RY) if e.ABS_RX in self.absinfo else (e.ABS_Z, e.ABS_RZ)
+        return {e.ABS_X: "lx", e.ABS_Y: "ly", right[0]: "rx", right[1]: "ry"}
+
+    def _read(self):
+        try:
+            for event in self.device.read():
+                self._handle(event)
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.close()
+            self.lost.emit(self)
+            return
+        self._apply_grab()
+
+    def _handle(self, event):
+        if event.type == e.EV_KEY and event.value in (0, 1):
+            name = self.buttons.get(event.code)
+            if name == "guide" and self.muted_guide_events:
+                self.muted_guide_events -= 1
+            elif name:
+                self._set(name, bool(event.value))
+        elif event.type == e.EV_ABS:
+            self._handle_axis(event.code, event.value)
+
+    def _handle_axis(self, code, value):
+        if code in (e.ABS_HAT0X, e.ABS_HAT0Y):
+            negative, positive = ("left", "right") if code == e.ABS_HAT0X else ("up", "down")
+            self._set(negative, value < 0)
+            self._set(positive, value > 0)
+            return
+        name = self.axis_names.get(code)
+        if not name:
+            return
+        info = self.absinfo[code]
+        span = (info.max - info.min) or 1
+        position = 2 * (value - info.min) / span - 1
+        self.axes[name] = position if abs(position) > DEADZONE else 0.0
+
+    def _set(self, name, down):
+        if down and name not in self.held:
+            self.held.add(name)
+            self.pressed.emit(name)
+        elif not down and name in self.held:
+            self.held.discard(name)
+            self.released.emit(name)
+
+    def stick_direction(self):
+        x, y = self.axes["lx"], self.axes["ly"]
+        limit = STICK_RELEASE if self.direction else STICK_THRESHOLD
+        if max(abs(x), abs(y)) < limit:
+            direction = None
+        elif abs(x) > abs(y):
+            direction = "right" if x > 0 else "left"
+        else:
+            direction = "down" if y > 0 else "up"
+        self.direction = direction
+        return direction
+
+    def set_grab(self, wanted, after_release=None):
+        self.want_grab = wanted
+        self.after_release = after_release
+        self._apply_grab()
+
+    def _apply_grab(self):
+        if self.held or self.device is None:
+            return
+        try:
+            if self.want_grab and not self.grabbed:
+                self.device.grab()
+                self.grabbed = True
+            elif not self.want_grab and self.grabbed:
+                self.device.ungrab()
+                self.grabbed = False
+        except OSError:
+            return
+        if not self.grabbed and self.after_release:
+            callback, self.after_release = self.after_release, None
+            callback(self)
+
+    def press_guide(self):
+        self.muted_guide_events = 2
+        for value in (1, 0):
+            self.device.write(e.EV_KEY, e.BTN_MODE, value)
+            self.device.write(e.EV_SYN, e.SYN_REPORT, 0)
+
+    def close(self):
+        if self.device is None:
+            return
+        self.notifier.setEnabled(False)
+        for name in list(self.held):
+            self._set(name, False)
+        self.device.close()
+        self.device = None
+
+
+class PadHub(QObject):
+    pressed = Signal(str)
+    released = Signal(str)
+    connectedChanged = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.pads = []
+        self.rejected = set()
+        self.grab = False
+        self.scanner = QTimer(self, interval=1500)
+        self.scanner.timeout.connect(self.scan)
+
+    def start(self):
+        self.scan()
+        self.scanner.start()
+
+    def scan(self):
+        paths = set(evdev.list_devices())
+        self.rejected &= paths
+        known = {pad.device.path for pad in self.pads}
+        for path in sorted(paths - known - self.rejected):
+            try:
+                pad = Pad(path, self)
+            except ValueError:
+                self.rejected.add(path)
+                continue
+            except OSError:
+                continue
+            pad.pressed.connect(self.pressed)
+            pad.released.connect(self.released)
+            pad.lost.connect(self._remove)
+            pad.set_grab(self.grab)
+            self.pads.append(pad)
+            self.connectedChanged.emit()
+
+    def _remove(self, pad):
+        if pad in self.pads:
+            self.pads.remove(pad)
+            pad.deleteLater()
+            self.connectedChanged.emit()
+
+    def set_grab(self, wanted, after_release=None):
+        self.grab = wanted
+        for pad in self.pads:
+            pad.set_grab(wanted, after_release)
+
+    def held(self):
+        return set().union(*(pad.held for pad in self.pads))
+
+    def axes(self):
+        merged = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0}
+        for pad in self.pads:
+            for name, value in pad.axes.items():
+                if abs(value) > abs(merged[name]):
+                    merged[name] = value
+        return merged
+
+    def stick_direction(self):
+        directions = [pad.stick_direction() for pad in self.pads]
+        return next((direction for direction in directions if direction), None)
+
+    def labels(self):
+        return LABELS[self.pads[-1].family if self.pads else "xbox"]
+
+    def close(self):
+        self.scanner.stop()
+        for pad in list(self.pads):
+            pad.close()

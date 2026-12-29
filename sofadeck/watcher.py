@@ -1,0 +1,80 @@
+import signal
+import sys
+import time
+
+from . import reports
+
+if __name__ == "__main__":
+    reports.watch()
+
+from PySide6.QtCore import QCoreApplication, QObject, QTimer
+from PySide6.QtDBus import QDBusConnection, QDBusInterface
+
+from . import startup
+from .gamepad import PadHub
+from .preferences import Preferences
+from .windows import SERVICE
+
+OPEN_INTERVAL = 5
+
+
+class Watcher(QObject):
+    def __init__(self, pads, load_preferences=Preferences, parent=None):
+        super().__init__(parent)
+        self.pads = pads
+        self.load_preferences = load_preferences
+        self.opened_at = -OPEN_INTERVAL
+        self.count = 0
+
+    def start(self):
+        self.pads.start()
+        self.count = len(self.pads.pads)
+        self.pads.connectedChanged.connect(self._pads_changed)
+        self.pads.pressed.connect(self._pressed)
+
+    def _running(self):
+        return bool(QDBusConnection.sessionBus().interface().isServiceRegistered(SERVICE).value())
+
+    def _pads_changed(self):
+        previous, self.count = self.count, len(self.pads.pads)
+        if self.count > previous and self.load_preferences().open_on_connect and not self._running():
+            self._open()
+
+    def _pressed(self, _name):
+        preferences = self.load_preferences()
+        shortcut = set(preferences.shortcut)
+        if not shortcut or not shortcut <= self.pads.held():
+            return
+        if self._running():
+            if shortcut == set(preferences.mode_shortcut):
+                return
+            QDBusInterface(SERVICE, "/Shell", SERVICE, QDBusConnection.sessionBus()).call("show")
+        else:
+            self._open()
+
+    def _open(self):
+        now = time.monotonic()
+        if now - self.opened_at >= OPEN_INTERVAL:
+            self.opened_at = now
+            startup.open_detached()
+
+
+def main():
+    app = QCoreApplication(sys.argv)
+    reports.watch_crashes("controle")
+    pads = PadHub()
+    watcher = Watcher(pads)
+    watcher.start()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda *_: app.quit())
+    heartbeat = QTimer(interval=500)
+    heartbeat.timeout.connect(lambda: None)
+    heartbeat.start()
+    code = app.exec()
+    pads.close()
+    reports.finish()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

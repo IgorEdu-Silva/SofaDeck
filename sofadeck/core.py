@@ -1,0 +1,1500 @@
+import os
+import signal
+import subprocess
+import time
+from collections import deque
+from pathlib import Path
+
+from evdev import ecodes as e
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+
+from . import artwork, power, recomp, search, startup
+from .bugs import BugSender
+from .catalog import CHOOSABLE, MOUSE, PAD, browser_app
+from .gamepad import EXTRA_LABELS
+from .preferences import FILTERS, MODE_SHORTCUT, SIZES, SORTS
+from .screens import Screens
+from .spotify import library as music_library
+from .streaming import SERVICES
+from .streaming.browser import WINDOW_CLASS
+
+HIDDEN = ""
+MENU = "menu"
+KEYBOARD = "teclado"
+LOADING = "carregando"
+STREAMING = "streaming"
+MUSIC = "musica"
+MUSIC_START_LIMIT = 60
+
+DIRECTIONS = {"left", "right", "up", "down"}
+REPEATED = DIRECTIONS | {"west"}
+REPEAT_DELAY = 380
+REPEAT_INTERVAL = 90
+FRAME = 8
+LAUNCH_GRACE = 20
+LOADING_CHECK = 200
+LOADING_MINIMUM = 1.2
+LOADING_SETTLE = 0.9
+LOADING_FULLSCREEN_WAIT = 12
+REPEAT_CHECK = 250
+REPEAT_AFTER_SIGNAL = 2
+REPEAT_SETTLE = 2.2
+REPEAT_LIMIT = 30
+BIG_PICTURE_SETTLE = 6
+LOADING_HELP_AFTER = 8
+LOADING_LIMIT = 90
+LEAVE_DURATION = 400
+RETURN_CHECK = 150
+RETURN_SETTLE = 0.35
+RETURN_SWAP_WAIT = 3
+AWAY_AFTER = 1
+ANNOUNCE_DELAY = 700
+CAPTURE_LIMIT = 8000
+HIDDEN_WINDOW_WAIT = 8
+BIG_PICTURE_LEFT_WAIT = 2
+COVERED_WINDOW_LIMIT = 90
+USAGE_TICK = 30000
+RECENT_LIMIT = 12
+PLACE_DELAY = 100
+CLOSE_HOLD = 1000
+CLOSE_CHECK = 250
+CLOSE_LIMIT = 3
+
+SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"}, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
+CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "stick": (True, False)}
+
+MOUSE_BUTTONS = {
+    "confirm": e.BTN_LEFT,
+    "back": e.BTN_RIGHT,
+    "west": e.KEY_BACKSPACE,
+    "l1": e.KEY_ESC,
+    "r1": e.KEY_ENTER,
+    "up": e.KEY_UP,
+    "down": e.KEY_DOWN,
+    "left": e.KEY_LEFT,
+    "right": e.KEY_RIGHT,
+}
+
+
+class Core(QObject):
+    action = Signal(str)
+    toast = Signal(str, str, str)
+    windowsChanged = Signal()
+    viewChanged = Signal()
+    stateChanged = Signal()
+    groupsChanged = Signal()
+    leavingChanged = Signal()
+    settingsChanged = Signal()
+    screenChanged = Signal()
+    bugsChanged = Signal()
+    captureChanged = Signal()
+    noticeChanged = Signal()
+    searched = Signal(str, "QVariantList")
+    sound = Signal(str)
+    quitRequested = Signal()
+    restartRequested = Signal()
+
+    def __init__(self, catalog, pads, output, windows, usage, streaming, music, parent=None):
+        super().__init__(parent)
+        self.catalog = catalog
+        self.pads = pads
+        self.output = output
+        self.windows = windows
+        self.usage = usage
+        self.streaming = streaming
+        self.music = music
+        self.music_started = None
+        music.programNeeded.connect(self._start_music)
+        music.failed.connect(lambda: self._warn("O Spotify não respondeu", "Abra o programa e tente de novo"))
+        self.streaming_window = None
+        self.streaming_app = None
+        self.playing_since = None
+        self.tracked = {}
+        self.launch_key = None
+        self.launch_name = ""
+        self.pending_follow = None
+        self.was_fullscreen = False
+        self.fullscreen_left_at = None
+        self.returned_at = None
+        self.returned_app = None
+        self._view = HIDDEN
+        self.keyboard_return = HIDDEN
+        self._keyboard = {"title": ""}
+        self._open_windows = []
+        self._leaving = False
+        self._loading = {}
+        self._loading_help = False
+        self.window_details = []
+        self.loading_app = None
+        self.loading_process = None
+        self.loading_started = 0.0
+        self.loading_first_window = None
+        self.loading_ready = None
+        self.repeat_app = None
+        self.repeat_process = None
+        self.repeat_position = 0
+        self.repeat_started = 0.0
+        self.repeat_catalog = 0
+        self.repeat_stale = False
+        self.reopening = False
+        self.reopened = False
+        self.repeat_signal = None
+        self.repeat_done = None
+        self.windows_before_launch = set()
+        self.followed_app = None
+        self.followed = set()
+        self.placed_window = None
+        self.away_since = None
+        self.followed_closed_at = 0.0
+        self.keyboard_target = None
+        self.current = None
+        self.foreign_title = ""
+        self.nothing_active = False
+        self.mode = MOUSE
+        self.restore_guide = False
+        self.launched_at = 0.0
+        self.routes = {}
+        self.toggle_armed = True
+        self.stick_direction = None
+        self.last_frame = time.monotonic()
+        self.repeating = deque(maxlen=1)
+
+        self.repeat = QTimer(self)
+        self.repeat.timeout.connect(self._repeat)
+        self.frame = QTimer(self, interval=FRAME)
+        self.frame.timeout.connect(self._tick)
+        self.empty_desktop = QTimer(self, interval=1500, singleShot=True)
+        self.empty_desktop.timeout.connect(self._desktop_is_empty)
+
+        self.loading_check = QTimer(self, interval=LOADING_CHECK)
+        self.loading_check.timeout.connect(self._check_loading)
+
+        self.repeat_check = QTimer(self, interval=REPEAT_CHECK)
+        self.repeat_check.timeout.connect(self._check_repeat)
+        self.return_check = QTimer(self, interval=RETURN_CHECK)
+        self.return_check.timeout.connect(self._check_return)
+        self.announce = QTimer(self, interval=ANNOUNCE_DELAY, singleShot=True)
+        self.announce.timeout.connect(self._announce_if_visible)
+
+        self.usage_tick = QTimer(self, interval=USAGE_TICK)
+        self.usage_tick.timeout.connect(self._count_usage)
+
+        self._notice = {}
+        self.capturing = False
+        self.captured = []
+        self.capture_name = "shortcut"
+        self.opened_app = None
+        self.opened_windows = set()
+        self.closing = {}
+        self.close_hold = QTimer(self, interval=CLOSE_HOLD, singleShot=True)
+        self.close_hold.timeout.connect(self.close_opened)
+        self.close_check = QTimer(self, interval=CLOSE_CHECK)
+        self.close_check.timeout.connect(self._check_closing)
+        self.capture_limit = QTimer(self, interval=CAPTURE_LIMIT, singleShot=True)
+        self.capture_limit.timeout.connect(self.cancelCapture)
+
+        pads.pressed.connect(self._pressed)
+        pads.released.connect(self._released)
+        pads.connectedChanged.connect(self._pads_changed)
+        windows.activated.connect(self._window_activated)
+        windows.listed.connect(self._windows_listed)
+        windows.toggleRequested.connect(self.toggle_menu)
+        windows.showRequested.connect(self.show_menu)
+        self.bug_sender = BugSender(self)
+        self.bug_sender.changed.connect(self.bugsChanged)
+        self.bug_sender.finished.connect(self._bugs_sent)
+        self.bug_sender.pageReady.connect(self._open_bug_page)
+        self.displays = Screens(self)
+        self.displays.changed.connect(self.screenChanged)
+        streaming.playRequested.connect(self._player_loading)
+        streaming.playerReady.connect(self._player_ready)
+        streaming.playerChanged.connect(self._player_changed)
+        streaming.playerClosed.connect(self._player_closed)
+        streaming.playerFailed.connect(self._warn)
+        streaming.signInStarted.connect(self._sign_in_started)
+        streaming.signInEnded.connect(self._sign_in_ended)
+        streaming.blockerFailed.connect(
+            lambda: self._warn("Sem bloqueador de anúncios", "Não consegui baixar agora. Tento de novo na próxima vez"))
+
+    def start(self):
+        self.frame.start()
+        self.usage_tick.start()
+        self._set_view(MENU)
+
+    @Property(str, notify=viewChanged)
+    def view(self):
+        return self._view
+
+    def _app_item(self, app):
+        return {
+            "id": app.id, "key": app.id, "name": app.name, "icon": app.icon, "category": app.category,
+            "library": app.library is not None, "detail": self.usage.text(app.id), **artwork.for_app(app),
+        }
+
+    def _saved_item(self, key, name):
+        app_id, _, path = key.partition("|")
+        app = self.catalog.apps.get(app_id)
+        if not app:
+            return None
+        if not path:
+            return self._app_item(app)
+        if not app.library or not Path(path).exists():
+            return None
+        return {
+            "id": app.id, "key": key, "name": name, "icon": app.icon, "path": path, "library": False,
+            "detail": self.usage.text(key),
+        }
+
+    @Property("QVariantList", notify=groupsChanged)
+    def home(self):
+        pins = [(pin["chave"], pin["nome"]) for pin in self.catalog.preferences.pins]
+        hidden = self.catalog.preferences.hidden_apps
+        recent = [item for item in self.usage.recent() if item[0].partition("|")[0] not in hidden][:RECENT_LIMIT]
+        rows = [("Continuar", recent), ("Fixados", pins)]
+        found = [(name, [item for item in (self._saved_item(*entry) for entry in entries) if item]) for name, entries in rows]
+        return [{"name": name, "items": items} for name, items in found if items]
+
+    @Property("QVariantList", notify=groupsChanged)
+    def groups(self):
+        return [
+            {"name": name, "apps": [self._app_item(app) for app in apps]}
+            for name, apps in self.catalog.groups(self.usage)
+        ]
+
+    @Slot(str, result=bool)
+    def isPinned(self, key):
+        return self.catalog.preferences.pinned(key)
+
+    @Slot(str, str, bool)
+    def setPinned(self, key, name, present):
+        self._change_list(self._pin, key, name, present)
+
+    def _pin(self, key, name, present):
+        self.catalog.preferences.pin(key, name, present)
+        self.catalog.preferences.save()
+
+    @Slot(str, int)
+    def movePin(self, key, step):
+        self._change_list(self._move_pin, key, step)
+
+    def _move_pin(self, key, step):
+        self.catalog.preferences.move_pin(key, step)
+        self.catalog.preferences.save()
+
+    @Slot()
+    def openSearch(self):
+        self._open_keyboard("search", "Buscar jogos e programas")
+
+    def _search(self, text):
+        found = []
+        for app in self.catalog.apps.values():
+            if app.hidden and not app.pinned:
+                continue
+            if search.matches(text, app.name):
+                found.append(self._app_item(app))
+            if app.library:
+                found += [
+                    item for game in app.library.games() if search.matches(text, game["name"])
+                    if (item := self._saved_item(f"{app.id}|{game['path']}", game["name"]))
+                ]
+        return sorted(found, key=lambda item: search.order(text, item["name"]))
+
+    @Property("QVariantList", notify=groupsChanged)
+    def hiddenItems(self):
+        return self.catalog.hidden_items()
+
+    @Property("QVariantList", notify=windowsChanged)
+    def openWindows(self):
+        return self._open_windows
+
+    def _windows_listed(self, windows):
+        windows = self._without_streaming(windows)
+        self.window_details = windows
+        self._tuck_music_away()
+        self._follow_windows()
+        self._uncover(next((window for window in windows if window["active"] and not window["minimized"]), None))
+        listed = []
+        for window in windows:
+            app = self.catalog.match_window(window["desktopFile"], window["windowClass"])
+            listed.append({
+                "id": window["id"],
+                "name": app.name if app else window["caption"] or window["windowClass"],
+                "detail": window["caption"] if app else "",
+                "icon": app.icon if app else window["windowClass"],
+                **(artwork.for_app(app) if app else {}),
+            })
+        listed.sort(key=lambda window: (window["name"].lower(), window["id"]))
+        if listed != self._open_windows:
+            self._open_windows = listed
+            self.windowsChanged.emit()
+
+    def _without_streaming(self, windows):
+        player = self.streaming.player
+        own = [
+            window for window in windows
+            if window["windowClass"].lower() == WINDOW_CLASS or (player and player.owns(window))
+        ]
+        previous, self.streaming_window = self.streaming_window, own[-1]["id"] if own else None
+        if player and hasattr(player, "window_changed"):
+            player.window_changed(bool(own))
+        replaced = player and player.keeps_place and player.is_ready and self._view == HIDDEN
+        if (self.streaming.signing_in or replaced) and self.streaming_window and self.streaming_window != previous:
+            self._place_streaming()
+        return [window for window in windows if window not in own]
+
+    def _place_streaming(self):
+        if self.streaming_window:
+            self.windows.focus(self.streaming_window, self.screen.name() if self.screen else "")
+
+    def _open_service(self, app):
+        self._unfollow()
+        self.sound.emit("abrir")
+        self.streaming_app = app
+        self.current = None
+        self.foreign_title = ""
+        self.streaming.stop_player()
+        self.streaming.open_service(app.service)
+        self._set_view(STREAMING)
+
+    def _player_loading(self, item):
+        self.current = None
+        self.foreign_title = item["title"]
+        self._loading = {"name": item["title"], "icon": self.streaming_app.icon, "hero": item.get("hero") or item["picture"]}
+        self._loading_help = False
+        self._set_view(LOADING)
+
+    def _player_ready(self):
+        self.mode = PAD if self.streaming.service.controlled else MOUSE
+        self.playing_since = time.monotonic()
+        self.usage.opened(self.streaming_app.id, self.streaming_app.name)
+        self._place_streaming()
+        if self._view == LOADING:
+            self._set_view(HIDDEN)
+
+    def _player_changed(self):
+        player = self.streaming.player
+        if player and player.is_ready and self.foreign_title != player.title:
+            self.foreign_title = player.title
+            self.stateChanged.emit()
+
+    def _player_closed(self):
+        self.foreign_title = ""
+        if self.playing_since is not None:
+            self.usage.add(self.streaming_app.id, time.monotonic() - self.playing_since)
+            self.usage.save()
+            self.playing_since = None
+        if self._view in (HIDDEN, LOADING) and self.streaming.service and not self._leaving:
+            self._set_view(STREAMING)
+
+    def _sign_in_started(self, title):
+        self.current = None
+        self.foreign_title = title
+        self.mode = MOUSE
+        self._set_view(HIDDEN)
+        self.toast.emit(
+            self.streaming_app.icon, f"Aperte {self._button_text(['guide'])} quando terminar", self.foreign_title)
+
+    def _sign_in_ended(self):
+        self.foreign_title = ""
+        self._set_view(STREAMING)
+
+    @Slot()
+    def leaveService(self):
+        self.streaming.close()
+        self._set_view(MENU)
+
+    @Slot()
+    def searchService(self):
+        self._open_keyboard("streaming", f"Buscar em {self.streaming_app.name}")
+
+    @Property(str, notify=groupsChanged)
+    def musicIcon(self):
+        app = self.catalog.music_app()
+        return app.icon if app else ""
+
+    @Slot()
+    def openMusic(self):
+        if self.streaming.service:
+            self.streaming.close()
+        self.sound.emit("abrir")
+        self.music.open()
+        self._set_view(MUSIC)
+
+    def _music_accepted(self):
+        app = self.catalog.music_app()
+        return bool(app) and app.id in self.catalog.preferences.accepted
+
+    @Property("QVariantMap", notify=noticeChanged)
+    def notice(self):
+        return self._notice
+
+    def _set_notice(self, notice):
+        if notice != self._notice:
+            self._notice = notice
+            self.noticeChanged.emit()
+
+    def _notice_for(self, app):
+        service = SERVICES.get(app.service)
+        missing = service.missing if service and not service.executable() else ""
+        if not missing and app.id in self.catalog.preferences.accepted:
+            return {}
+        return {
+            "id": app.id, "name": app.name, "icon": app.icon, "missing": missing,
+            "lines": list(service.notice) if service else self._music_notice(),
+        }
+
+    @staticmethod
+    def _music_notice():
+        folder = str(music_library.cache_folder()).replace(str(Path.home()), "~", 1)
+        return [
+            "Usa o programa do Spotify que está instalado no computador e a conta que já está aberta nele.",
+            f"Precisa da sua permissão para ler a pasta {folder}, onde o Spotify guarda suas playlists.",
+            "A pasta só é lida: nada é alterado, e as playlists não são enviadas para nenhum lugar.",
+            "As capas das músicas são baixadas do próprio Spotify.",
+        ]
+
+    @Slot()
+    def acceptNotice(self):
+        app = self.catalog.apps.get(self._notice.get("id"))
+        if not app or self._notice["missing"]:
+            return
+        self._set_notice({})
+        self.catalog.preferences.accepted.append(app.id)
+        try:
+            self.catalog.preferences.save()
+        except OSError as error:
+            self._warn("Não foi possível salvar", error.strerror)
+        self.launch(app.id)
+
+    @Slot()
+    def dismissNotice(self):
+        self._set_notice({})
+
+    @Slot()
+    def leaveMusic(self):
+        self._set_view(MENU)
+
+    @Slot()
+    def openMusicProgram(self):
+        self.music_started = None
+        app = self.catalog.music_app()
+        if app:
+            self._launch_program(app)
+
+    def _start_music(self):
+        app = self.catalog.music_app()
+        if not app or self._music_is_starting():
+            return
+        try:
+            self._start_process(app)
+        except OSError as error:
+            self._warn(f"Não foi possível abrir {app.name}", error.strerror)
+            return
+        self.music_started = time.monotonic()
+        self.toast.emit(app.icon, "Abrindo o Spotify", "A música começa em instantes")
+
+    def _music_is_starting(self):
+        return self.music_started is not None and time.monotonic() - self.music_started < MUSIC_START_LIMIT
+
+    def _tuck_music_away(self):
+        if not self._music_is_starting():
+            return
+        app = self.catalog.music_app()
+        for window in self.window_details:
+            if self._belongs(window, app) and not window["minimized"]:
+                self.windows.minimize(window["id"])
+
+    def _belongs(self, window, app):
+        return bool(app and {window["windowClass"].lower(), window["desktopFile"].lower()} & app.window_keys)
+
+    def _follow(self, app, window_id=None):
+        self.return_check.stop()
+        self.pending_follow = None
+        self.followed_app = app
+        self.followed = {window["id"] for window in self.window_details if self._belongs(window, app)}
+        if window_id:
+            self.followed.add(window_id)
+        self.opened_app = app
+        self.opened_windows = set(self.followed)
+        self.away_since = None
+        self.was_fullscreen = False
+        self.fullscreen_left_at = None
+        self._track(app, window_id)
+
+    def _unfollow(self):
+        self.return_check.stop()
+        self.pending_follow = None
+        self.followed_app = None
+        self.followed = set()
+
+    def _track(self, app, window_id):
+        key = self.launch_key
+        if not key or not app or key.partition("|")[0] != app.id:
+            return
+        self.launch_key = None
+        if key in self.tracked:
+            return
+        self._count_usage()
+        self.tracked = {name: entry for name, entry in self.tracked.items() if entry["app"] is not app}
+        self.tracked[key] = {"app": app, "window": window_id, "since": time.monotonic()}
+        self.usage.opened(key, self.launch_name)
+
+    def _count_usage(self):
+        now = time.monotonic()
+        for key, entry in list(self.tracked.items()):
+            self.usage.add(key, now - entry["since"])
+            entry["since"] = now
+            if not any(self._belongs(window, entry["app"]) or window["id"] == entry["window"] for window in self.window_details):
+                del self.tracked[key]
+        if self.tracked:
+            self.usage.save()
+
+    def _is_fresh(self, window):
+        return window["id"] not in self.windows_before_launch
+
+    def _is_game_store(self, window):
+        return bool(self.followed_app and self.followed_app.steam_game and window["windowClass"].lower() == "steam")
+
+    def _left_big_picture(self, now):
+        if not self.followed_app or not self.followed_app.native:
+            return False
+        visible = [
+            window for window in self.window_details
+            if not window["minimized"] and (window["id"] in self.followed or self._is_fresh(window))
+        ]
+        if any(window["fullScreen"] for window in visible):
+            self.was_fullscreen = True
+            self.fullscreen_left_at = None
+        elif self.was_fullscreen and visible and self.fullscreen_left_at is None:
+            self.fullscreen_left_at = now
+        return self.fullscreen_left_at is not None
+
+    def _follow_windows(self):
+        if self.pending_follow and self._view != LOADING:
+            targets = self._loading_targets()
+            if targets:
+                self._follow(self.pending_follow, targets[-1]["id"])
+        if not self.followed or self.return_check.isActive():
+            return
+        self.followed |= {window["id"] for window in self.window_details if self._belongs(window, self.followed_app)}
+        self.opened_windows |= self.followed
+        now = time.monotonic()
+        shown = any(window["id"] in self.followed and not window["minimized"] for window in self.window_details)
+        if not shown or self._left_big_picture(now):
+            if self.away_since and now - self.away_since > AWAY_AFTER:
+                self._unfollow()
+            else:
+                self.followed_closed_at = now
+                self.return_check.start()
+            return
+        active = next((window for window in self.window_details if window["active"]), None)
+        if active is None or active["id"] in self.followed or self._is_fresh(active):
+            self.away_since = None
+        elif self.away_since is None:
+            self.away_since = now
+
+    def _follow_open(self, app, window_id=None):
+        self.loading_process = None
+        self.windows_before_launch = {window["id"] for window in self.window_details}
+        self._follow(app, window_id)
+
+    def _may_swap_window(self):
+        if time.monotonic() - self.launched_at > LAUNCH_GRACE:
+            return False
+        running = self.loading_process and self.loading_process.poll() is None
+        return bool(running or (self.followed_app and self.followed_app.steam_game))
+
+    def _return_wait(self):
+        if self.fullscreen_left_at is not None:
+            return BIG_PICTURE_LEFT_WAIT
+        if any(window["id"] in self.followed for window in self.window_details):
+            return HIDDEN_WINDOW_WAIT
+        return RETURN_SWAP_WAIT if self._may_swap_window() else RETURN_SETTLE
+
+    def _return_successor(self):
+        candidates = [
+            window for window in self.window_details
+            if not window["minimized"] and not self._is_game_store(window)
+            and (self._belongs(window, self.followed_app) or (window["active"] and self._is_fresh(window)))
+        ]
+        if self.fullscreen_left_at is not None:
+            candidates = [window for window in candidates if window["fullScreen"]]
+        return next(iter(candidates), None)
+
+    def _check_return(self):
+        successor = self._return_successor()
+        if successor:
+            self._follow(self.followed_app, successor["id"])
+            return
+        if time.monotonic() - self.followed_closed_at < self._return_wait():
+            return
+        self.returned_app = self.followed_app
+        self.returned_at = time.monotonic()
+        self._unfollow()
+        self._count_usage()
+        self.windows.minimize_all()
+        if self._view not in (MENU, LOADING):
+            self._set_view(MENU)
+
+    def _uncover(self, window):
+        recent = self.returned_at is not None and time.monotonic() - self.returned_at < COVERED_WINDOW_LIMIT
+        if self._view != MENU or not recent or not window or not window["fullScreen"] or not self._is_fresh(window):
+            return
+        self.returned_at = None
+        self._follow(self.returned_app, window["id"])
+        self._set_view(HIDDEN)
+
+    def _show_loading(self, app, name):
+        self._unfollow()
+        self.returned_at = None
+        self.pending_follow = app
+        self.sound.emit("abrir")
+        self._loading = {"name": name, "icon": app.icon, **artwork.for_app(app)}
+        self._loading_help = False
+        self.loading_app = app
+        self.loading_process = None
+        self.loading_started = time.monotonic()
+        self.loading_first_window = None
+        self.loading_ready = None
+        self._prepare_repeat(app)
+        self.windows_before_launch = {window["id"] for window in self.window_details}
+        self._set_view(LOADING)
+        self.loading_check.start()
+
+    def _prepare_repeat(self, app):
+        self.repeat_check.stop()
+        self.repeat_app = None
+        self.reopening = False
+        already_open = any(self._belongs(window, app) for window in self.window_details)
+        if app.native and app.native.repeat_when_loaded and not already_open:
+            self.repeat_app = app
+            self.repeat_stale = recomp.catalog_is_stale()
+            self.reopened = False
+            self._watch_startup()
+
+    def _watch_startup(self):
+        self.repeat_position = recomp.trail_position()
+        self.repeat_catalog = recomp.catalog_time()
+        self.repeat_started = time.monotonic()
+        self.repeat_signal = None
+        self.repeat_done = None
+        self.repeat_check.start()
+
+    def _check_repeat(self):
+        now = time.monotonic()
+        if not self.reopened and self._view == LOADING and recomp.catalog_time() != self.repeat_catalog:
+            self._reopen(now)
+            return
+        if self.repeat_signal is None and recomp.gave_up_on_site(self.repeat_position):
+            self.repeat_signal = now
+        signalled = self.repeat_signal is not None and now - self.repeat_signal >= REPEAT_AFTER_SIGNAL
+        if not signalled and now - self.repeat_started < REPEAT_LIMIT:
+            return
+        self.repeat_check.stop()
+        if any(self._belongs(window, self.repeat_app) for window in self.window_details):
+            self.repeat_process = self._start_process(self.repeat_app)
+            self.repeat_done = now
+
+    def _reopen(self, now):
+        if self.repeat_signal is None:
+            self.repeat_signal = now
+        if now - self.repeat_signal < REPEAT_AFTER_SIGNAL:
+            return
+        self.reopening = True
+        if self.loading_process.poll() is None:
+            self.loading_process.terminate()
+            return
+        self.reopening = False
+        self.reopened = True
+        self.repeat_stale = False
+        self.loading_process = self._start_process(self.repeat_app)
+        self._watch_startup()
+
+    def _waits_repeat(self, now):
+        if not self.repeat_app:
+            return False
+        if self.repeat_done is not None:
+            return now - self.repeat_done < REPEAT_SETTLE
+        return self.repeat_stale or self.reopening or now - self.loading_ready < BIG_PICTURE_SETTLE
+
+    def _loading_targets(self):
+        app = self.loading_app
+        fresh = [window for window in self.window_details if window["id"] not in self.windows_before_launch]
+        if app.steam_game:
+            return [window for window in fresh if window["windowClass"].lower() != "steam"]
+        if app.native or app.library:
+            return [
+                window for window in self.window_details
+                if self._belongs(window, app)
+                and (window in fresh or window["fullScreen"])
+            ]
+        return fresh
+
+    def _loading_window(self, now):
+        targets = self._loading_targets()
+        if not targets:
+            return None
+        if self.loading_first_window is None:
+            self.loading_first_window = now
+        full = next((window for window in targets if window["fullScreen"]), None)
+        waits_for_fullscreen = self.loading_app.native or self.loading_app.library
+        if full or not waits_for_fullscreen or now - self.loading_first_window > LOADING_FULLSCREEN_WAIT:
+            return full or targets[-1]
+        return None
+
+    def _check_loading(self):
+        if self._view != LOADING:
+            self.loading_check.stop()
+            return
+        now = time.monotonic()
+        elapsed = now - self.loading_started
+        window = self._loading_window(now)
+        if window:
+            self.loading_ready = self.loading_ready or now
+            if now - self.loading_ready >= LOADING_SETTLE and not self._waits_repeat(now) \
+                    and elapsed >= LOADING_MINIMUM:
+                self._reveal(window)
+            return
+        self.loading_ready = None
+        failed = not self.reopening and self.loading_process and self.loading_process.poll()
+        if failed and self.loading_first_window is None:
+            self._abandon_loading("O programa fechou antes de abrir a tela")
+        elif elapsed > LOADING_LIMIT:
+            self._abandon_loading("O programa demorou demais para abrir")
+        elif elapsed > LOADING_HELP_AFTER and not self._loading_help:
+            self._loading_help = True
+            self.stateChanged.emit()
+
+    def _place(self, window_id):
+        monitor = self.catalog.preferences.monitor
+        self.placed_window = window_id if monitor else None
+        self.windows.focus(window_id, monitor)
+
+    @Slot()
+    def interfaceHidden(self):
+        if self.placed_window:
+            QTimer.singleShot(PLACE_DELAY, self._place_again)
+
+    def _place_again(self):
+        window_id, self.placed_window = self.placed_window, None
+        if window_id in self.followed:
+            self.windows.focus(window_id, self.catalog.preferences.monitor)
+
+    def _reveal(self, window):
+        self.loading_check.stop()
+        self._place(window["id"])
+        self._follow(self.loading_app, window["id"])
+        self._set_view(HIDDEN)
+
+    def _abandon_loading(self, reason):
+        name = self._loading["name"]
+        self.launch_key = None
+        self._set_view(MENU)
+        self._warn(name, reason)
+
+    @Property("QVariantList", constant=True)
+    def categories(self):
+        return CHOOSABLE
+
+    @Property("QVariantMap", notify=viewChanged)
+    def loading(self):
+        return self._loading
+
+    @Property(bool, notify=stateChanged)
+    def loadingHelp(self):
+        return self._loading_help
+
+    @Property(bool, notify=leavingChanged)
+    def leaving(self):
+        return self._leaving
+
+    @Property("QVariantMap", notify=viewChanged)
+    def keyboard(self):
+        return self._keyboard
+
+    @Property("QVariantMap", notify=stateChanged)
+    def labels(self):
+        return self.pads.labels()
+
+    @Property(bool, notify=stateChanged)
+    def padConnected(self):
+        return bool(self.pads.pads)
+
+    @Property(str, notify=stateChanged)
+    def currentName(self):
+        return self.current.name if self.current else self.foreign_title
+
+    @Property(str, notify=stateChanged)
+    def modeName(self):
+        return self.mode
+
+    def _owner(self):
+        if self._view:
+            return "ui"
+        if self.mode == MOUSE:
+            return "mouse"
+        return "player" if self.streaming.player else "native"
+
+    def _sync(self):
+        owner = self._owner()
+        native = owner == "native"
+        restore = self._restore_guide if native and self._needs_guide_restore() else None
+        self.pads.set_grab(not native, restore)
+        if owner != "mouse":
+            self.output.release_all()
+        self.stateChanged.emit()
+
+    def _needs_guide_restore(self):
+        return self.restore_guide and self.current and self.current.native
+
+    def _restore_guide(self, pad):
+        if self.restore_guide:
+            self.restore_guide = False
+            pad.press_guide()
+
+    def _set_view(self, view):
+        if view == MENU and self._view != MENU:
+            self.catalog.reload()
+            self.groupsChanged.emit()
+            self.bug_sender.check_account()
+            self.bugsChanged.emit()
+        if view != self._view:
+            self.displays.refresh()
+        self._view = view
+        self.music.watch(view in (MENU, MUSIC) and self._music_accepted())
+        self._stop_repeat()
+        self.viewChanged.emit()
+        self._sync()
+
+    def _pads_changed(self):
+        self._stop_repeat()
+        self.output.release_all()
+        self._sync()
+
+    def _pressed(self, name):
+        if self.capturing:
+            self.captured.append(name)
+            self.captureChanged.emit()
+            return
+        self._watch_close(name)
+        if name == "guide" and self.streaming.signing_in and not self._view:
+            self.streaming.finish_sign_in()
+            return
+        if name == "guide":
+            if self._owner() == "native" and self.current and self.current.native:
+                self.restore_guide = self.current.native.guide_toggles_mode
+            self.toggle_menu()
+            return
+        toggle = set(self.catalog.preferences.mode_shortcut)
+        if name in toggle and toggle <= self.pads.held():
+            if self.toggle_armed and not self._view:
+                self.toggle_mode()
+            self.toggle_armed = False
+            return
+        self._route(name)
+
+    def _watch_close(self, name):
+        wanted = set(self.catalog.preferences.close_shortcut)
+        if name in wanted and wanted <= self.pads.held():
+            self.close_hold.start()
+
+    def close_opened(self):
+        self._stop_repeat()
+        if self.streaming.signing_in:
+            self.streaming.finish_sign_in()
+            return
+        if self.streaming.player:
+            self.streaming.stop_player()
+            if self._view == MENU:
+                self._set_view(STREAMING)
+            return
+        loading = self._view == LOADING
+        app = self.loading_app if loading else self.opened_app
+        windows = [
+            window for window in self.window_details
+            if (loading and self._is_fresh(window)) or window["id"] in self.opened_windows or self._belongs(window, app)
+        ]
+        process = self.loading_process if loading else None
+        if not app or not (windows or process):
+            self._warn("Nenhum programa aberto pelo SofaDeck")
+            return
+        self.repeat_check.stop()
+        self.loading_check.stop()
+        self._unfollow()
+        self._count_usage()
+        self.launch_key = None
+        self.returned_at = None
+        self.closing = {
+            "windows": {window["id"] for window in windows}, "process": process, "since": time.monotonic(),
+        }
+        self.windows.close_all([window["id"] for window in windows])
+        self._signal_group(process, signal.SIGTERM)
+        self.close_check.start()
+        self.current = None
+        self.foreign_title = ""
+        self._set_view(MENU)
+        self.toast.emit(app.icon, "Programa fechado", app.name)
+
+    @staticmethod
+    def _signal_group(process, number):
+        if process and process.poll() is None:
+            try:
+                os.killpg(process.pid, number)
+            except ProcessLookupError:
+                pass
+
+    def _check_closing(self):
+        process = self.closing["process"]
+        remaining = [window for window in self.window_details if window["id"] in self.closing["windows"]]
+        if not remaining and (not process or process.poll() is not None):
+            self.close_check.stop()
+            return
+        if time.monotonic() - self.closing["since"] < CLOSE_LIMIT:
+            return
+        self.close_check.stop()
+        self._signal_group(process, signal.SIGKILL)
+        shared = {window["pid"] for window in self.window_details if window["id"] not in self.closing["windows"]}
+        for pid in {window["pid"] for window in remaining} - shared:
+            if pid > 1:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
+    def _route(self, name):
+        owner = self._owner()
+        self.routes[name] = owner
+        if owner == "ui":
+            if name != "start" or self._view == KEYBOARD:
+                self._play(name)
+                self.action.emit(name)
+            self._start_repeat(name)
+        elif owner == "mouse":
+            if name in MOUSE_BUTTONS:
+                self.output.key(MOUSE_BUTTONS[name], True)
+            elif name == "north":
+                self._open_keyboard("mouse", "Digitar no programa")
+        elif owner == "player":
+            self._player_button(name)
+
+    def _player_button(self, name):
+        if name == "back":
+            self.streaming.stop_player()
+        else:
+            self.streaming.player.press(name)
+            self._start_repeat(name)
+
+    def _play(self, name):
+        if name in SOUNDS and self._view not in (LOADING, HIDDEN):
+            self.sound.emit(SOUNDS[name])
+
+    def _released(self, name):
+        if self.capturing:
+            if self.captured and not self.pads.held():
+                self._finish_capture()
+            return
+        if name in self.catalog.preferences.close_shortcut:
+            self.close_hold.stop()
+        if name in self.repeating:
+            self._stop_repeat()
+        toggle = set(self.catalog.preferences.mode_shortcut)
+        if name in toggle and not toggle & self.pads.held():
+            self.toggle_armed = True
+        if self.routes.pop(name, None) == "mouse" and name in MOUSE_BUTTONS:
+            code = MOUSE_BUTTONS[name]
+            if code in self.output.down:
+                self.output.key(code, False)
+
+    def _start_repeat(self, name):
+        if name in DIRECTIONS or (name in REPEATED and self._view == KEYBOARD):
+            self.repeating.append(name)
+            self.repeat.start(REPEAT_DELAY)
+
+    def _stop_repeat(self):
+        self.repeat.stop()
+        self.repeating.clear()
+
+    def _repeat(self):
+        if not self.repeating:
+            return
+        self.repeat.setInterval(REPEAT_INTERVAL)
+        name = self.repeating[0]
+        if self._owner() == "ui":
+            self._play(name)
+            self.action.emit(name)
+        elif self._owner() == "player":
+            self.streaming.player.press(name)
+
+    def _tick(self):
+        now = time.monotonic()
+        seconds = min(now - self.last_frame, 0.05)
+        self.last_frame = now
+        owner = self._owner()
+        if owner == "native" or not self.pads.pads:
+            return
+        axes = self.pads.axes()
+        if owner == "mouse":
+            self.output.move(axes["lx"], axes["ly"], seconds)
+            self.output.scroll(axes["rx"], axes["ry"], seconds)
+            return
+        if self.capturing:
+            return
+        if self.catalog.preferences.stick:
+            self._stick_as_direction()
+
+    def _stick_as_direction(self):
+        direction = self.pads.stick_direction()
+        if direction == self.stick_direction:
+            return
+        previous, self.stick_direction = self.stick_direction, direction
+        if previous:
+            self._released(previous)
+        if direction:
+            self._route(direction)
+
+    def _open_keyboard(self, target, title):
+        self.keyboard_target = target
+        self.keyboard_return = self._view
+        self._keyboard = {"title": title}
+        self._set_view(KEYBOARD)
+
+    @Slot(str, bool)
+    def submitText(self, text, submit):
+        target = self.keyboard_target
+        if target == "search":
+            self._set_view(MENU)
+            if text.strip():
+                self.searched.emit(text.strip(), self._search(text))
+            return
+        if target == "streaming":
+            self._set_view(STREAMING)
+            if text.strip():
+                self.streaming.search(text.strip())
+            return
+        self._set_view(HIDDEN)
+        if text and not self.output.paste(text, submit):
+            self._warn("Não foi possível colar o texto")
+
+    @Slot()
+    def cancelKeyboard(self):
+        self._set_view(self.keyboard_return)
+
+    @Slot()
+    def hide(self):
+        if self._view == LOADING and self.streaming.player:
+            self.streaming.stop_player()
+            return
+        if self._view == MENU and not self.current and not self.foreign_title:
+            return
+        self._set_view(HIDDEN)
+
+    @Slot()
+    def toggle_menu(self):
+        if self._view == MENU:
+            self.hide()
+        else:
+            if self.streaming.player:
+                self.streaming.player.pause()
+            self._set_view(MENU)
+
+    def show_menu(self):
+        if self._view != MENU:
+            self._set_view(MENU)
+
+    def toggle_mode(self):
+        self.mode = MOUSE if self.mode == PAD else PAD
+        self._sync()
+        self._announce_mode()
+
+    def _announce_mode(self):
+        if self.mode == PAD:
+            self.toast.emit("input-gaming", "Modo controle", self.currentName)
+        else:
+            self.toast.emit("input-mouse", "Modo mouse e teclado", self.currentName)
+
+    def _warn(self, title, detail=""):
+        self.toast.emit("dialog-warning", title, detail or "")
+
+    def _change_list(self, change, *arguments):
+        try:
+            change(*arguments)
+        except OSError as error:
+            self._warn("Não foi possível salvar", error.strerror)
+        self.catalog.reload()
+        self.groupsChanged.emit()
+
+    @Slot(str, str)
+    def moveApp(self, app_id, category):
+        self._change_list(self.catalog.move, app_id, category)
+
+    @Slot(str, bool)
+    def setAppHidden(self, app_id, hidden):
+        self._change_list(self.catalog.set_app_hidden, app_id, hidden)
+
+    @Slot(str, bool)
+    def setTabHidden(self, name, hidden):
+        self._change_list(self.catalog.set_tab_hidden, name, hidden)
+
+    @Slot(str, result="QVariantList")
+    def libraryGames(self, app_id):
+        app = self.catalog.apps.get(app_id)
+        return app.library.games() if app and app.library else []
+
+    @Slot(str, str, str)
+    def launchGame(self, app_id, path, name):
+        app = self.catalog.apps.get(app_id)
+        if not app or not app.library:
+            return
+        self._use(app)
+        self.mode = PAD
+        self.launch_key, self.launch_name = f"{app.id}|{path}", name
+        self.launched_at = time.monotonic()
+        command = app.command + app.library.game_arguments(path)
+
+        def start(found):
+            if found:
+                self.launch_key = None
+                self._follow_open(app)
+                self._set_view(HIDDEN)
+                self.toast.emit(app.icon, "Feche-o para trocar de jogo", f"{app.name} já está aberto")
+            else:
+                self._spawn(app, command, name)
+
+        self.windows.activate(app.window_keys, start)
+
+    def _button_text(self, names):
+        labels = {**EXTRA_LABELS, **self.pads.labels()}
+        return " + ".join(labels.get(name, name) for name in names)
+
+    @Property("QVariantMap", notify=settingsChanged)
+    def settings(self):
+        preferences = self.catalog.preferences
+        return {
+            "openAtLogin": preferences.open_at_login,
+            "openOnConnect": preferences.open_on_connect,
+            "shortcut": self._button_text(preferences.shortcut),
+            "modeShortcut": self._button_text(preferences.mode_shortcut),
+            "closeShortcut": self._button_text(preferences.close_shortcut),
+            "sounds": preferences.sounds,
+            "stick": preferences.stick,
+            "sort": preferences.sort,
+            "filter": preferences.filter,
+            "size": preferences.size,
+            "scale": SIZES[preferences.size],
+            "monitor": preferences.monitor,
+        }
+
+    @Property(bool, notify=captureChanged)
+    def capturingShortcut(self):
+        return self.capturing
+
+    @Property(str, notify=captureChanged)
+    def capturedText(self):
+        return self._button_text(self.captured)
+
+    @Property("QVariantList", notify=settingsChanged)
+    def screens(self):
+        return [
+            {"name": screen.name(), "title": f"{screen.manufacturer()} {screen.model()}".strip() or screen.name(),
+             "detail": f"{screen.name()} · {screen.size().width()} × {screen.size().height()}"}
+            for screen in QGuiApplication.screens()
+        ]
+
+    @Property(QObject, notify=screenChanged)
+    def screen(self):
+        return self.displays.choose(self.catalog.preferences.monitor)
+
+    @Slot(str, "QVariant")
+    def choose(self, name, value):
+        if value in CHOICES.get(name, ()):
+            self._change_setting(name, value)
+            self.groupsChanged.emit()
+
+    @Slot(str)
+    def chooseMonitor(self, name):
+        if name == self.catalog.preferences.monitor:
+            return
+        self._change_setting("monitor", name)
+        self.restart()
+
+    def _change_setting(self, name, value):
+        preferences = self.catalog.preferences
+        previous = getattr(preferences, name)
+        setattr(preferences, name, value)
+        try:
+            preferences.save()
+            if name in startup.SETTINGS:
+                startup.apply(preferences)
+        except (OSError, subprocess.SubprocessError):
+            setattr(preferences, name, previous)
+            self._warn("Não foi possível salvar a configuração")
+            try:
+                preferences.save()
+            except OSError:
+                pass
+        self.settingsChanged.emit()
+
+    @Property("QVariantMap", notify=bugsChanged)
+    def bugs(self):
+        return self.bug_sender.view()
+
+    @Slot()
+    def sendBugs(self):
+        self.toast.emit("tools-report-bug", "Preparando os relatórios", "")
+        self.bug_sender.send()
+
+    @Slot()
+    def confirmBugsSent(self):
+        self.bug_sender.confirm()
+
+    def _bugs_sent(self, success, title, detail):
+        if success:
+            self.toast.emit("tools-report-bug", title, detail)
+        else:
+            self._warn(title, detail)
+
+    def _open_bug_page(self, address):
+        command = ["xdg-open", address]
+        browser = browser_app(self.catalog.apps)
+        if not browser:
+            self._warn("Nenhum navegador encontrado")
+            return
+        self._use(browser)
+        self.launch_key, self.launch_name = browser.id, browser.name
+        self.launched_at = time.monotonic()
+
+        def activated(found):
+            if not found:
+                self._spawn(browser, command, "Reportar bugs")
+                return
+            self._start_process(browser, command)
+            self._activated(browser, True)
+
+        self.windows.activate(browser.window_keys, activated)
+
+    @Slot()
+    def toggleOpenAtLogin(self):
+        self._change_setting("open_at_login", not self.catalog.preferences.open_at_login)
+
+    @Slot()
+    def toggleOpenOnConnect(self):
+        self._change_setting("open_on_connect", not self.catalog.preferences.open_on_connect)
+
+    @Slot()
+    def clearShortcut(self):
+        self._change_setting("shortcut", [])
+
+    @Slot()
+    def clearCloseShortcut(self):
+        self._change_setting("close_shortcut", [])
+
+    @Slot()
+    def resetModeShortcut(self):
+        if self._may_toggle_with(set(MODE_SHORTCUT)):
+            self._change_setting("mode_shortcut", list(MODE_SHORTCUT))
+
+    @Slot()
+    def captureModeShortcut(self):
+        self.captureShortcut("mode_shortcut")
+
+    @Slot()
+    def captureCloseShortcut(self):
+        self.captureShortcut("close_shortcut")
+
+    @Slot()
+    def captureShortcut(self, name="shortcut"):
+        self._stop_repeat()
+        self.capture_name = name
+        self.captured = []
+        self.capturing = True
+        self.capture_limit.start()
+        self.captureChanged.emit()
+
+    @Slot()
+    def cancelCapture(self):
+        self.capture_limit.stop()
+        self.capturing = False
+        self.captured = []
+        self.captureChanged.emit()
+
+    def _finish_capture(self):
+        shortcut = list(dict.fromkeys(self.captured))
+        self.cancelCapture()
+        if len(shortcut) < 2 and shortcut != ["guide"]:
+            self._warn("Escolha dois botões ou mais", f"Só o {self._button_text(['guide'])} pode ser usado sozinho")
+            return
+        if self.capture_name == "close_shortcut" and not self._may_close_with(set(shortcut)):
+            return
+        if self.capture_name == "mode_shortcut" and not self._may_toggle_with(set(shortcut)):
+            return
+        if self.capture_name == "shortcut" and set(shortcut) == set(self.catalog.preferences.close_shortcut):
+            self._warn("Esses botões já fecham o programa aberto")
+            return
+        self._change_setting(self.capture_name, shortcut)
+
+    def _may_toggle_with(self, buttons):
+        close = set(self.catalog.preferences.close_shortcut)
+        if "guide" in buttons:
+            self._warn("Escolha outros botões", f"O {self._button_text(['guide'])} já abre o menu")
+        elif close and (buttons <= close or close <= buttons):
+            self._warn("Escolha outros botões", f"{self._button_text(self.catalog.preferences.close_shortcut)} já fecha o programa aberto")
+        else:
+            return True
+        return False
+
+    def _may_close_with(self, buttons):
+        mode = self.catalog.preferences.mode_shortcut
+        if set(mode) <= buttons or buttons <= set(mode):
+            self._warn("Escolha outros botões", f"{self._button_text(mode)} já troca o modo do controle")
+        elif "guide" in buttons:
+            self._warn("Escolha outros botões", f"O {self._button_text(['guide'])} já abre o menu")
+        elif buttons == set(self.catalog.preferences.shortcut):
+            self._warn("Esses botões já abrem o SofaDeck")
+        else:
+            return True
+        return False
+
+    @Slot(str)
+    def power(self, action):
+        if not power.request(action):
+            self._warn("O sistema recusou o pedido")
+
+    @Slot()
+    def restart(self):
+        self._leave(self.restartRequested)
+
+    @Slot(str)
+    def launch(self, app_id):
+        app = self.catalog.apps.get(app_id)
+        if not app:
+            return
+        if app.service or app.music:
+            notice = self._notice_for(app)
+            if notice:
+                self._set_notice(notice)
+                return
+        if app.service:
+            self._open_service(app)
+            return
+        if app.music:
+            self.openMusic()
+            return
+        self._launch_program(app)
+
+    def _launch_program(self, app):
+        self._use(app)
+        self.launch_key, self.launch_name = app.id, app.name
+        self.launched_at = time.monotonic()
+        if app.native and app.native.relaunch:
+            self._spawn(app)
+        else:
+            self.windows.activate(app.window_keys, lambda found: self._activated(app, found))
+
+    def _activated(self, app, found):
+        if not found:
+            self._spawn(app)
+            return
+        self._follow_open(app)
+        self._set_view(HIDDEN)
+
+    @staticmethod
+    def _start_process(app, command=None):
+        return subprocess.Popen(
+            command or app.launch_command(), cwd=app.directory or None, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    def _spawn(self, app, command=None, name=None):
+        self._show_loading(app, name or app.name)
+        try:
+            self.loading_process = self._start_process(app, command)
+        except OSError as error:
+            self._warn(f"Não foi possível abrir {app.name}", error.strerror)
+            self._set_view(MENU)
+
+    def _use(self, app):
+        if self.streaming.service:
+            self.streaming.close()
+        self.current = app
+        self.foreign_title = ""
+        self.mode = app.start_mode
+        if not (app.native and app.native.guide_toggles_mode):
+            self.restore_guide = False
+
+    def _window_activated(self, desktop_file, window_class, caption, normal, fullscreen):
+        if not normal:
+            self.nothing_active = not desktop_file and not window_class
+            self.empty_desktop.start()
+            return
+        self.empty_desktop.stop()
+        player = self.streaming.player
+        if self._view == LOADING or window_class.lower() in (WINDOW_CLASS, player.window_class if player else ""):
+            return
+        app = self.catalog.match_window(desktop_file, window_class)
+        if app and app.music and self._music_is_starting():
+            return
+        if app:
+            same = self.current and (app is self.current or app.id == self.current.id
+                                     or app.window_keys & self.current.window_keys)
+            if same:
+                return
+            self._use(app)
+        else:
+            if self.foreign_title == caption and not fullscreen:
+                return
+            self.current = None
+            self.foreign_title = caption or window_class or "Programa"
+            self.mode = PAD if fullscreen else MOUSE
+        self._sync()
+        if self.followed:
+            self.announce.start()
+        else:
+            self._announce_if_visible()
+
+    def _announce_if_visible(self):
+        if self._view == HIDDEN:
+            self._announce_mode()
+
+    def _desktop_is_empty(self):
+        if not self.nothing_active and any(not window["minimized"] for window in self.window_details):
+            return
+        if self.streaming.player or self.streaming.signing_in:
+            return
+        if self._view == LOADING or time.monotonic() - self.launched_at < LAUNCH_GRACE:
+            self.empty_desktop.start()
+            return
+        self.current = None
+        self.foreign_title = ""
+        self.mode = MOUSE
+        if self._view == HIDDEN:
+            self._set_view(MENU)
+        else:
+            self._sync()
+
+    @Slot(str)
+    def focusWindow(self, window_id):
+        self.music_started = None
+        window = next((window for window in self.window_details if window["id"] == window_id), None)
+        if window:
+            self._follow_open(self.catalog.match_window(window["desktopFile"], window["windowClass"]), window_id)
+        self._set_view(HIDDEN)
+        self._place(window_id)
+
+    @Slot(str)
+    def closeWindow(self, window_id):
+        self.launched_at = 0.0
+        self.windows.close(window_id)
+
+    @Slot()
+    def quit(self):
+        self._leave(self.quitRequested)
+
+    def _leave(self, request):
+        if not self._leaving:
+            self._leaving = True
+            self.leavingChanged.emit()
+            self._count_usage()
+            self.streaming.close()
+            self.music.close()
+            QTimer.singleShot(LEAVE_DURATION, request.emit)

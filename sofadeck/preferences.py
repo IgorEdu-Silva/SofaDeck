@@ -1,0 +1,96 @@
+import json
+import os
+
+from .paths import CONFIG_HOME
+
+SORTS = ("nome", "mais_usados", "recentes")
+FILTERS = ("todos", "usados", "nunca_usados")
+SIZES = {"pequeno": 0.85, "normal": 1.0, "grande": 1.12}
+MODE_SHORTCUT = ["select", "start"]
+DEFAULT_PATH = CONFIG_HOME / "sofadeck" / "preferencias.json"
+
+
+class Preferences:
+    def __init__(self, path=DEFAULT_PATH):
+        self.path = path
+        data = self._load()
+        self.hidden_apps = [str(item) for item in self._typed(data, "programas_ocultos", list)]
+        self.hidden_tabs = [str(item) for item in self._typed(data, "listas_ocultas", list)]
+        self.categories = {str(k): str(v) for k, v in self._typed(data, "listas_escolhidas", dict).items()}
+        self.open_at_login = self._typed(data, "abrir_ao_iniciar", bool)
+        self.open_on_connect = self._typed(data, "abrir_ao_conectar_controle", bool)
+        self.shortcut = [str(item) for item in self._typed(data, "atalho_do_controle", list)]
+        self.close_shortcut = [str(item) for item in self._typed(data, "botoes_para_fechar", list)]
+        self.mode_shortcut = [str(item) for item in self._typed(data, "botoes_para_alternar", list)] or list(MODE_SHORTCUT)
+        self.accepted = [str(item) for item in self._typed(data, "apps_aceitos", list)]
+        self.pins = [
+            {"chave": str(pin["chave"]), "nome": str(pin["nome"])}
+            for pin in self._typed(data, "fixados", list)
+            if isinstance(pin, dict) and {"chave", "nome"} <= pin.keys()
+        ]
+        self.sort = self._one_of(data, "ordem", SORTS)
+        self.filter = self._one_of(data, "filtro", FILTERS)
+        self.size = self._one_of(data, "tamanho", tuple(SIZES), "normal")
+        self.monitor = self._typed(data, "monitor", str)
+        self.sounds = data.get("sons") is not False
+        self.stick = data.get("navegar_com_analogico") is not False
+
+    def _load(self):
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _typed(data, key, kind):
+        value = data.get(key)
+        return value if isinstance(value, kind) else kind()
+
+    @staticmethod
+    def _one_of(data, key, options, default=None):
+        value = data.get(key)
+        return value if value in options else default or options[0]
+
+    def pinned(self, key):
+        return any(pin["chave"] == key for pin in self.pins)
+
+    def pin(self, key, name, present):
+        self.pins = [pin for pin in self.pins if pin["chave"] != key]
+        if present:
+            self.pins.append({"chave": key, "nome": name})
+
+    def move_pin(self, key, step):
+        position = next((index for index, pin in enumerate(self.pins) if pin["chave"] == key), None)
+        if position is not None and 0 <= position + step < len(self.pins):
+            self.pins.insert(position + step, self.pins.pop(position))
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({
+            "programas_ocultos": self.hidden_apps,
+            "listas_ocultas": self.hidden_tabs,
+            "listas_escolhidas": self.categories,
+            "abrir_ao_iniciar": self.open_at_login,
+            "abrir_ao_conectar_controle": self.open_on_connect,
+            "atalho_do_controle": self.shortcut,
+            "botoes_para_fechar": self.close_shortcut,
+            "botoes_para_alternar": self.mode_shortcut,
+            "apps_aceitos": self.accepted,
+            "fixados": self.pins,
+            "ordem": self.sort,
+            "filtro": self.filter,
+            "tamanho": self.size,
+            "monitor": self.monitor,
+            "sons": self.sounds,
+            "navegar_com_analogico": self.stick,
+        }, indent=2, ensure_ascii=False))
+        os.replace(temporary, self.path)
+
+    @staticmethod
+    def toggle(items, value, present):
+        if present and value not in items:
+            items.append(value)
+        elif not present and value in items:
+            items.remove(value)
