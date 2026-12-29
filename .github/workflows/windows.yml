@@ -1,0 +1,50 @@
+name: Instalador do Windows
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  instalador:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Dependências
+        run: pip install -r windows/requisitos.txt
+
+      - name: Programa
+        run: |
+          python windows/montar.py
+          pyinstaller --noconfirm --clean --distpath windows/build/saida --workpath windows/build/trabalho windows/SofaDeck.spec
+
+      - name: Instalador
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if (-not (Get-ChildItem "C:\Program Files*\Inno Setup *\ISCC.exe")) { choco install innosetup --yes --no-progress }
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup *\ISCC.exe" | Select-Object -First 1
+          $versao = if ($env:TAG -match '^v?(\d+(\.\d+){0,3})$') { $Matches[1] } else { "1.0.0" }
+          & $iscc.FullName "/DVersao=$versao" windows\SofaDeck.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SofaDeck-Instalador
+          path: windows/build/SofaDeck-Instalador.exe
+          if-no-files-found: error
+
+      - name: Anexar à release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$env:TAG" windows/build/SofaDeck-Instalador.exe --clobber --repo ${{ github.repository }}

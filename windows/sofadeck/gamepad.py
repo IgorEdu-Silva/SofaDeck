@@ -1,0 +1,180 @@
+import sdl2
+from PySide6.QtCore import QObject, QTimer, Signal
+
+NINTENDO = 0x057E
+SONY = 0x054C
+STICK_THRESHOLD = 0.55
+STICK_RELEASE = 0.35
+DEADZONE = 0.18
+AXIS_LIMIT = 32767
+READ_INTERVAL = 8
+SCAN_INTERVAL = 1500
+
+HINTS = {
+    b"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": b"1",
+    b"SDL_GAMECONTROLLER_USE_BUTTON_LABELS": b"0",
+    b"SDL_JOYSTICK_THREAD": b"1",
+    b"SDL_NO_SIGNAL_HANDLERS": b"1",
+}
+
+BUTTONS = {
+    sdl2.SDL_CONTROLLER_BUTTON_X: "west",
+    sdl2.SDL_CONTROLLER_BUTTON_Y: "north",
+    sdl2.SDL_CONTROLLER_BUTTON_LEFTSHOULDER: "l1",
+    sdl2.SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: "r1",
+    sdl2.SDL_CONTROLLER_BUTTON_BACK: "select",
+    sdl2.SDL_CONTROLLER_BUTTON_START: "start",
+    sdl2.SDL_CONTROLLER_BUTTON_GUIDE: "guide",
+    sdl2.SDL_CONTROLLER_BUTTON_LEFTSTICK: "l3",
+    sdl2.SDL_CONTROLLER_BUTTON_RIGHTSTICK: "r3",
+    sdl2.SDL_CONTROLLER_BUTTON_DPAD_UP: "up",
+    sdl2.SDL_CONTROLLER_BUTTON_DPAD_DOWN: "down",
+    sdl2.SDL_CONTROLLER_BUTTON_DPAD_LEFT: "left",
+    sdl2.SDL_CONTROLLER_BUTTON_DPAD_RIGHT: "right",
+}
+
+AXES = {
+    "lx": sdl2.SDL_CONTROLLER_AXIS_LEFTX, "ly": sdl2.SDL_CONTROLLER_AXIS_LEFTY,
+    "rx": sdl2.SDL_CONTROLLER_AXIS_RIGHTX, "ry": sdl2.SDL_CONTROLLER_AXIS_RIGHTY,
+}
+
+LABELS = {
+    "nintendo": {"confirm": "A", "back": "B", "west": "Y", "north": "X", "l1": "L", "r1": "R",
+                 "select": "−", "start": "+", "guide": "Home"},
+    "sony": {"confirm": "✕", "back": "○", "west": "□", "north": "△", "l1": "L1", "r1": "R1",
+             "select": "Create", "start": "Options", "guide": "PS"},
+    "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB",
+             "select": "View", "start": "Menu", "guide": "Xbox"},
+}
+
+EXTRA_LABELS = {"l3": "L3", "r3": "R3", "up": "↑", "down": "↓", "left": "←", "right": "→"}
+
+
+class Pad(QObject):
+    pressed = Signal(str)
+    released = Signal(str)
+
+    def __init__(self, index, parent=None):
+        super().__init__(parent)
+        self.controller = sdl2.SDL_GameControllerOpen(index)
+        if not self.controller:
+            raise OSError(sdl2.SDL_GetError().decode(errors="replace"))
+        self.identifier = sdl2.SDL_JoystickInstanceID(sdl2.SDL_GameControllerGetJoystick(self.controller))
+        self.held = set()
+        self.axes = dict.fromkeys(AXES, 0.0)
+        self.direction = None
+        self.family = {NINTENDO: "nintendo", SONY: "sony"}.get(sdl2.SDL_GameControllerGetVendor(self.controller), "xbox")
+        south, east = ("back", "confirm") if self.family == "nintendo" else ("confirm", "back")
+        self.buttons = {**BUTTONS, sdl2.SDL_CONTROLLER_BUTTON_A: south, sdl2.SDL_CONTROLLER_BUTTON_B: east}
+
+    @property
+    def attached(self):
+        return bool(sdl2.SDL_GameControllerGetAttached(self.controller))
+
+    def read(self):
+        for button, name in self.buttons.items():
+            self._set(name, bool(sdl2.SDL_GameControllerGetButton(self.controller, button)))
+        for name, axis in AXES.items():
+            position = max(-1.0, sdl2.SDL_GameControllerGetAxis(self.controller, axis) / AXIS_LIMIT)
+            self.axes[name] = position if abs(position) > DEADZONE else 0.0
+
+    def _set(self, name, down):
+        if down and name not in self.held:
+            self.held.add(name)
+            self.pressed.emit(name)
+        elif not down and name in self.held:
+            self.held.discard(name)
+            self.released.emit(name)
+
+    def stick_direction(self):
+        x, y = self.axes["lx"], self.axes["ly"]
+        limit = STICK_RELEASE if self.direction else STICK_THRESHOLD
+        if max(abs(x), abs(y)) < limit:
+            direction = None
+        elif abs(x) > abs(y):
+            direction = "right" if x > 0 else "left"
+        else:
+            direction = "down" if y > 0 else "up"
+        self.direction = direction
+        return direction
+
+    def close(self):
+        for name in list(self.held):
+            self._set(name, False)
+        sdl2.SDL_GameControllerClose(self.controller)
+
+
+class PadHub(QObject):
+    pressed = Signal(str)
+    released = Signal(str)
+    connectedChanged = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.pads = []
+        self.reader = QTimer(self, interval=READ_INTERVAL)
+        self.reader.timeout.connect(self._read)
+        self.scanner = QTimer(self, interval=SCAN_INTERVAL)
+        self.scanner.timeout.connect(self.scan)
+
+    def start(self):
+        for name, value in HINTS.items():
+            sdl2.SDL_SetHint(name, value)
+        sdl2.SDL_InitSubSystem(sdl2.SDL_INIT_GAMECONTROLLER)
+        self.scan()
+        self.reader.start()
+        self.scanner.start()
+
+    def scan(self):
+        known = {pad.identifier for pad in self.pads}
+        for index in range(sdl2.SDL_NumJoysticks()):
+            if sdl2.SDL_JoystickGetDeviceInstanceID(index) in known or not sdl2.SDL_IsGameController(index):
+                continue
+            try:
+                pad = Pad(index, self)
+            except OSError:
+                continue
+            pad.pressed.connect(self.pressed)
+            pad.released.connect(self.released)
+            self.pads.append(pad)
+            self.connectedChanged.emit()
+
+    def _read(self):
+        sdl2.SDL_GameControllerUpdate()
+        for pad in list(self.pads):
+            if pad.attached:
+                pad.read()
+            else:
+                self.pads.remove(pad)
+                pad.close()
+                pad.deleteLater()
+                self.connectedChanged.emit()
+
+    def set_grab(self, wanted, after_release=None):
+        return
+
+    def held(self):
+        return set().union(*(pad.held for pad in self.pads))
+
+    def axes(self):
+        merged = dict.fromkeys(AXES, 0.0)
+        for pad in self.pads:
+            for name, value in pad.axes.items():
+                if abs(value) > abs(merged[name]):
+                    merged[name] = value
+        return merged
+
+    def stick_direction(self):
+        directions = [pad.stick_direction() for pad in self.pads]
+        return next((direction for direction in directions if direction), None)
+
+    def labels(self):
+        return LABELS[self.pads[-1].family if self.pads else "xbox"]
+
+    def close(self):
+        self.reader.stop()
+        self.scanner.stop()
+        for pad in self.pads:
+            pad.close()
+        self.pads = []
+        sdl2.SDL_QuitSubSystem(sdl2.SDL_INIT_GAMECONTROLLER)

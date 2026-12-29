@@ -28,21 +28,34 @@ O SofaDeck reúne jogos, emuladores, vídeos e música em uma tela grande e simp
 
 ## Requisitos
 
-- Linux com **KDE Plasma 6 no Wayland**. O SofaDeck é desenvolvido e testado no CachyOS.
 - Um controle conectado por cabo ou Bluetooth.
+- Um destes sistemas:
+  - **Linux** com KDE Plasma 6 no Wayland. O SofaDeck é desenvolvido e testado no CachyOS.
+  - **Windows 10** (versão 1809 ou mais recente) ou **Windows 11**, de 64 bits.
 
-> **Windows:** a versão para Windows está em desenvolvimento no momento.
 
 Alguns aplicativos precisam de um programa instalado:
 
-| Para usar | É necessário ter |
-|---|---|
-| YouTube | Google Chrome ou Chromium |
-| Netflix e Crunchyroll | Google Chrome |
-| Spotify | Programa do Spotify, com a conta aberta |
-| Vídeos do computador | VLC |
+| Para usar | No Linux | No Windows |
+|---|---|---|
+| YouTube | Google Chrome ou Chromium | Microsoft Edge (já vem no Windows) ou Google Chrome |
+| Netflix e Crunchyroll | Google Chrome | Microsoft Edge (já vem no Windows) ou Google Chrome |
+| Spotify | Programa do Spotify, com a conta aberta | Programa do Spotify, com a conta aberta |
+| Vídeos do computador | VLC | VLC |
 
 ## Instalação
+
+### Windows
+
+1. Baixe o **SofaDeck-Instalador.exe** na [página de versões](https://github.com/IgorEdu-Silva/SofaDeck/releases/latest).
+2. Abra o arquivo e siga os passos. Não é preciso ser administrador.
+3. Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**. O aviso aparece porque o instalador não tem assinatura digital paga.
+
+O SofaDeck encontra os jogos da Steam, da Epic e da GOG e os programas do Menu Iniciar. Para um emulador sem instalador aparecer, crie um atalho dele na Área de Trabalho.
+
+Se o botão Xbox do controle abrir a Game Bar, desligue essa opção em **Configurações do Windows → Jogos → Game Bar**.
+
+### Linux
 
 No CachyOS ou no Arch Linux, instale as dependências (o `steam-devices` fica no repositório `multilib` e permite que o SofaDeck use o controle como mouse):
 
@@ -62,7 +75,7 @@ Mantenha a pasta `SofaDeck` onde ela está, porque o programa roda a partir dela
 
 ## Como usar
 
-Abra o **SofaDeck** pelo menu de aplicativos. Em **Configurações**, você pode fazer com que ele abra junto com o computador ou ao conectar o controle.
+Abra o **SofaDeck** pelo menu de aplicativos ou pelo Menu Iniciar. Em **Configurações**, você pode fazer com que ele abra junto com o computador ou ao conectar o controle.
 
 Os nomes dos botões abaixo são os de um controle da Nintendo. Na tela, o SofaDeck mostra os do seu controle.
 
