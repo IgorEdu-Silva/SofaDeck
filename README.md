@@ -8,14 +8,14 @@ O SofaDeck reúne jogos, emuladores, vídeos e música em uma tela grande e simp
 - transmite o computador para a televisão;
 - só quer jogar, assistir ou ouvir música, sem mouse nem teclado.
 
-> **O SofaDeck não disponibiliza nenhum jogo.** Ele apenas lista e agrupa de forma facilitada o que você já possue.
+> **O SofaDeck não disponibiliza nenhum jogo ou programa.** Ele apenas lista e agrupa de forma facilitada o que você já possue.
 
 ![Seção Apps do SofaDeck](imagens/apps.png)
 
 ## O que ele faz
 
 - **Encontra seus jogos, emuladores, lojas e programas** e separa tudo em listas.
-- **Jogos dos emuladores e do RecompLauncher** na mesma tela, com capa, abrindo direto no jogo.
+- **Jogos dos emuladores e recompiladores** na mesma tela, com capa, abrindo direto no jogo.
 - **YouTube, Netflix e Crunchyroll** com catálogo para navegar pelo controle.
 - **Spotify**: suas playlists, com pausar, avançar e voltar.
 - **VLC**: vídeos das suas pastas e pendrives, tocados em sequência.
@@ -31,11 +31,10 @@ O SofaDeck reúne jogos, emuladores, vídeos e música em uma tela grande e simp
 
 ## Seus jogos em um só lugar
 
-Em **Configurações**, ligue **Mostrar os jogos dos emuladores e do RecompLauncher na lista Jogos**. A lista **Jogos** fica dividida em quatro partes, que você troca com **ZL / ZR**:
+Em **Configurações**, ligue a opção de mostrar os jogos dos emuladores na lista **Jogos**. Ela fica dividida em partes, que você troca com **ZL / ZR**:
 
-- **Emuladores**: jogos do DuckStation (PlayStation 1), PCSX2 (PlayStation 2), RPCS3 (PlayStation 3) e Eden (Nintendo Switch).
-- **Recomp**: jogos instalados pelo RecompLauncher.
-- **Lojas**: jogos da Steam, da Epic e da GOG.
+- **Emuladores**: jogos do DuckStation (PlayStation 1), PCSX2 (PlayStation 2), RPCS3 (PlayStation 3), ShadPS4 (PlayStation 4).
+- **Lojas**: jogos das lojas instaladas no computador.
 - **Outros**: os demais jogos do computador.
 
 ### Ordem dos jogos dos emuladores
@@ -46,13 +45,13 @@ Aperte **X** em um jogo de emulador e escolha **Ordenar jogos dos emuladores**:
 |---|---|
 | **Agrupar por console** (padrão) | Um console por vez. Para cima e para baixo trocam de console |
 | **Por nome, A–Z** | Todos os jogos juntos, em ordem alfabética |
-| **Por console, A–Z** | Todos na mesma lista: PlayStation 1, 2, 3 e Nintendo Switch, cada um em ordem alfabética |
+| **Por console, A–Z** | Todos na mesma lista: PlayStation 1, 2, 3 e 4, cada um em ordem alfabética |
 
 ![Jogos dos emuladores agrupados por console](imagens/agrupamento.png)
 
 ### Capas dos jogos
 
-Se faltar a capa de algum jogo de emulador, o SofaDeck mostra uma prévia e pergunta se você quer baixar. Os jogos de PlayStation ganham capa 3D, e os de Nintendo Switch aparecem como cartucho. As capas dos jogos do RecompLauncher são baixadas sozinhas.
+Se faltar a capa de algum jogo de emulador, o SofaDeck mostra uma prévia e pergunta se você quer baixar. Os jogos de PlayStation ganham capa 3D.
 
 Você pode mudar a resposta em **Configurações → Baixar capas 3D dos jogos**.
 
@@ -60,7 +59,21 @@ As imagens vêm de [psx-covers](https://github.com/xlenore/psx-covers), [ps2-cov
 
 ### Direto para o jogo
 
-Alguns jogos do RecompLauncher abrem uma tela de configurações antes de começar. Ligue **Configurações → Pular configurações e ir direto para o jogo** para não passar por ela, quando o jogo permitir.
+Alguns jogos abrem uma tela de configurações antes de começar. Ligue **Configurações → Pular configurações e ir direto para o jogo** para não passar por ela, quando o jogo permitir.
+
+## Animação de abertura
+
+![Um controle caindo no sofá e formando o símbolo do SofaDeck](imagens/abertura.gif)
+
+Quando o SofaDeck inicia, um controle cai no sofá, seguido do que você tem instalado no computador. São no máximo cinco ícones, contando o controle. Qualquer botão pula a animação.
+
+Escolha como ela funciona em **Configurações → Animação de abertura**:
+
+| Opção | O que cai no sofá |
+|---|---|
+| **Um de cada** (padrão) | Um jogo, um emulador, uma loja e um aplicativo |
+| **Sortear** | Uma combinação diferente a cada vez: só jogos, só emuladores ou tudo misturado |
+| **Desligada** | O SofaDeck abre direto no menu |
 
 ## Requisitos
 
@@ -87,7 +100,7 @@ Alguns aplicativos precisam de um programa instalado:
 2. Abra o arquivo e siga os passos. Não é preciso ser administrador.
 3. Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**. O aviso aparece porque o instalador não tem assinatura digital paga.
 
-O SofaDeck encontra os jogos da Steam, da Epic e da GOG e os programas do Menu Iniciar. Para um emulador sem instalador aparecer, crie um atalho dele na Área de Trabalho.
+O SofaDeck encontra os jogos das lojas instaladas e os programas do Menu Iniciar. Para um emulador sem instalador aparecer, crie um atalho dele na Área de Trabalho.
 
 Se o botão Xbox do controle abrir a Game Bar, desligue essa opção em **Configurações do Windows → Jogos → Game Bar**.
 
@@ -113,7 +126,7 @@ Mantenha a pasta `SofaDeck` onde ela está, porque o programa roda a partir dela
 
 Abra o **SofaDeck** pelo menu de aplicativos ou pelo Menu Iniciar. Em **Configurações**, você pode fazer com que ele abra junto com o computador ou ao conectar o controle.
 
-Os nomes dos botões abaixo são os de um controle da Nintendo. Na tela, o SofaDeck mostra os do seu controle.
+Os nomes dos botões mudam de um controle para outro. Na tabela abaixo, A é o botão da direita, B o de baixo, X o de cima e Y o da esquerda. Na tela, o SofaDeck mostra os do seu controle.
 
 | Botão | No menu |
 |---|---|
@@ -141,3 +154,7 @@ Abra **Configurações → Reportar bugs**. O SofaDeck guarda os erros no comput
 ## Licença
 
 [MIT](LICENSE)
+
+## Contribuições
+
+O SofaDeck só existe graças a outros projetos, como os emuladores e os sites de onde vêm as capas. Não temos nenhum direito sobre eles. Conheça e apoie cada um em [Contribuições e créditos](CONTRIBUICOES.md).
