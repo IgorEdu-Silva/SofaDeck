@@ -14,13 +14,19 @@ O SofaDeck reúne jogos, emuladores, vídeos e música em uma tela grande e simp
 
 ## O que ele faz
 
-- **Encontra seus jogos, emuladores, lojas e programas** e separa tudo em listas.
-- **Jogos dos emuladores e recompiladores** na mesma tela, com capa, abrindo direto no jogo.
-- **YouTube, Netflix e Crunchyroll** com catálogo, busca e player próprios, tudo pelo controle.
-- **VLC**: filmes, séries, vídeos, imagens e áudios das suas pastas e pendrives.
-- **Spotify**: suas playlists, com pausar, avançar e voltar.
-- **Modo mouse e teclado**: o controle vira mouse nos programas que não funcionam com controle.
-- **Botões do seu controle na tela**: as letras e os símbolos mudam conforme o controle que você está usando.
+| | Recurso | O que você pode fazer |
+|:-:|---|---|
+| <img src="imagens/icones/jogos.svg" width="40" alt=""> | **Jogos** | Encontra seus jogos, emuladores e lojas. Os jogos dos emuladores e recompiladores aparecem na mesma tela e abrem direto. |
+| <img src="imagens/icones/capas.svg" width="40" alt=""> | **Capas** | Baixa as capas que faltam, em 3D nos jogos de PlayStation, só com a sua permissão. |
+| <img src="imagens/icones/conquistas.svg" width="40" alt=""> | **Conquistas** | Mostra as conquistas e os troféus de cada jogo, com o seu progresso. |
+| <img src="imagens/icones/streaming.svg" width="40" alt=""> | **YouTube, Netflix e Crunchyroll** | Catálogo, busca e player próprios, tudo pelo controle. |
+| <img src="imagens/icones/videos.svg" width="40" alt=""> | **VLC** | Filmes, séries, vídeos, imagens e áudios das suas pastas e pendrives. |
+| <img src="imagens/icones/musica.svg" width="40" alt=""> | **Spotify** | Suas playlists, com pausar, avançar e voltar. |
+| <img src="imagens/icones/mouse.svg" width="40" alt=""> | **Modo mouse e teclado** | O controle vira mouse nos programas que não funcionam com controle. |
+| <img src="imagens/icones/botoes.svg" width="40" alt=""> | **Botões do seu controle** | As letras e os símbolos mudam conforme o controle: Xbox, PlayStation ou Nintendo. |
+| <img src="imagens/icones/listas.svg" width="40" alt=""> | **Listas do seu jeito** | Fixe favoritos no Início, mude programas de lista, ordene, filtre e oculte. |
+| <img src="imagens/icones/busca.svg" width="40" alt=""> | **Busca** | Procura em todas as listas, com teclado na tela. |
+
 
 | Emuladores | Vídeos do computador |
 |---|---|
@@ -62,6 +68,38 @@ As imagens vêm de [psx-covers](https://github.com/xlenore/psx-covers), [ps2-cov
 
 Alguns jogos abrem uma tela de configurações antes de começar. Ligue **Configurações → Pular configurações e ir direto para o jogo** para não passar por ela, quando o jogo permitir.
 
+## Conquistas
+
+Abra as opções de um jogo (**Y** no Xbox, **△** no PlayStation, **X** no Nintendo) e escolha **Conquistas**. A tela mostra o que você já ganhou, o que falta, os pontos e as datas, quando o jogo informa. A descrição das conquistas secretas só aparece depois que você ganha.
+
+![Tela de conquistas de um jogo de exemplo](imagens/conquistas.png)
+
+| Jogos | De onde vêm |
+|---|---|
+| PlayStation 1 e 2 | [RetroAchievements](https://retroachievements.org), pela internet. É opcional |
+| PlayStation 3 | Troféus guardados pelo próprio emulador |
+| Lojas e recompilados | Dados que já estão no computador, quando o jogo tem conquistas |
+
+Para usar o RetroAchievements, abra **Configurações → Conquistas do RetroAchievements** e informe seu nome de usuário e a **Web API Key**, que fica nas configurações da sua conta no site. O SofaDeck nunca pede a sua senha, e a chave é apagada quando você desconecta.
+
+## Suas listas
+
+O SofaDeck separa tudo em listas, e você muda o que quiser. Nas opções de um item:
+
+| Opção | O que faz |
+|---|---|
+| **Fixar no Início** | Coloca o item na seção Início, na ordem que você escolher |
+| **Ordenar e filtrar** | Ordena por A–Z, mais usados ou usados por último, e mostra todos, só os já usados ou os nunca usados |
+| **Mudar de lista** | Leva o programa para outra lista |
+| **Remover da lista** | Esconde o programa, sem desinstalar |
+| **Ocultar a lista** | Esconde a lista inteira |
+
+O que foi escondido volta em **Sistema → Itens ocultos**.
+
+### Faltou algum programa?
+
+Em **Configurações**, escolha **Procurar emuladores** ou **Procurar lojas de jogos**. Também há uma busca para jogos recompilados. Com a sua permissão, o SofaDeck procura no computador ou só na pasta que você mostrar. Nada é alterado nem enviado, e você pode pedir para ele esquecer o que encontrou.
+
 ## Vídeos e streaming
 
 ### Entrar na sua conta
@@ -78,6 +116,8 @@ O login é feito na página oficial de cada serviço e fica guardado em um perfi
 
 O player tem botões para pausar, avançar e voltar 10 segundos. Legendas, qualidade e lista de episódios aparecem quando o serviço ou o vídeo oferece. Os botões somem depois de 5 segundos e voltam quando você mexe no controle. Para sair do vídeo, o SofaDeck pede confirmação.
 
+Na Netflix e na Crunchyroll, dá para pular a abertura quando o serviço oferece.
+
 ### Vídeos do computador
 
 O VLC é dividido em **Início**, **Filmes**, **Séries**, **Vídeos**, **Imagens** e **Áudios**. O SofaDeck separa os arquivos assim:
@@ -86,6 +126,12 @@ O VLC é dividido em **Início**, **Filmes**, **Séries**, **Vídeos**, **Imagen
 - **Séries**: pastas com vários vídeos em sequência.
 
 Para mostrar a capa de filmes e séries, o nome da pasta é pesquisado no catálogo [Cinemeta](https://v3-cinemeta.strem.io), pela internet. Sem internet ou sem resultado, aparece uma imagem do próprio vídeo.
+
+## Spotify
+
+Escolha uma playlist e toque suas músicas sem sair do SofaDeck. No menu, o botão **Select** abre os comandos da música que está tocando.
+
+![Playlists e música tocando, com nomes de exemplo](imagens/spotify.png)
 
 ## Animação de abertura
 
@@ -154,22 +200,25 @@ Abra o **SofaDeck** pelo menu de aplicativos ou pelo Menu Iniciar. Em **Configur
 
 Na primeira vez, uma introdução mostra como usar o controle.
 
+![Página da introdução sobre o modo mouse e teclado](imagens/introducao.png)
+
 Na tela, o SofaDeck mostra sempre os botões do controle que você está usando. Se houver mais de um conectado, vale o último em que você mexeu.
 
-| Xbox | PlayStation | No menu |
-|---|---|---|
-| LB / RB | L1 / R1 | Trocar de seção |
-| LT / RT | L2 / R2 | Trocar de parte na lista Jogos |
-| A | ✕ | Abrir |
-| B | ○ | Voltar |
-| Y | △ | Opções |
-| X | □ | Buscar |
-| Botão Xbox | Botão PS | Mostrar ou esconder o SofaDeck |
+| Xbox | PlayStation | Nintendo | No menu |
+|---|---|---|---|
+| LB / RB | L1 / R1 | L / R | Trocar de seção |
+| LT / RT | L2 / R2 | ZL / ZR | Trocar de parte na lista Jogos |
+| A | ✕ | A | Abrir |
+| B | ○ | B | Voltar |
+| Y | △ | X | Opções |
+| X | □ | Y | Buscar |
+| Select | Create | − | Controlar a música |
+| Botão Xbox | Botão PS | Home | Mostrar ou esconder o SofaDeck |
 
 Dentro de um programa, o controle funciona de dois jeitos:
 
 - **Modo controle**: os botões vão direto para o jogo.
-- **Modo mouse e teclado**: o analógico esquerdo move o mouse, **A** (ou **✕**) clica e **Y** (ou **△**) abre o teclado na tela.
+- **Modo mouse e teclado**: o analógico esquerdo move o mouse, **A** (**✕** no PlayStation) clica e **Y** (**△** no PlayStation, **X** no Nintendo) abre o teclado na tela.
 
 Estes atalhos já vêm prontos:
 
@@ -177,12 +226,28 @@ Estes atalhos já vêm prontos:
 |---|---|
 | **Select + Start** | Alterna entre os dois modos |
 | Segurar **Select + RB** (ou **R1**) por 1 segundo | Fecha o programa aberto |
+| **Select + X** (ou **□**) | Tela cheia nos sites |
 
-Nos controles mais novos, Select e Start têm outros nomes: View e Menu no Xbox, Create e Options no PlayStation.
+Nos controles mais novos, Select e Start têm outros nomes: View e Menu no Xbox, Create e Options no PlayStation. No Nintendo, são **−** e **+**, e o atalho de tela cheia usa o **Y**.
 
-A seção **Botões** explica todos os comandos e permite trocar os atalhos.
+A seção **Botões** explica todos os comandos e permite trocar os atalhos de abrir o SofaDeck, fechar o programa e alternar entre os modos.
 
-![Explicação dos botões](imagens/guia.png)
+| Seção Botões | Explicação dos comandos |
+|---|---|
+| ![Atalhos que podem ser trocados](imagens/botoes.png) | ![Explicação dos botões](imagens/guia.png) |
+
+### Configurações
+
+| Configuração | Para que serve |
+|---|---|
+| **Abrir ao iniciar o computador** | O SofaDeck abre sozinho quando você liga o computador |
+| **Abrir ao conectar um controle** | O SofaDeck abre quando o controle é ligado |
+| **Tela** | Escolhe em qual monitor ou televisão ele aparece |
+| **Tamanho da interface** | Pequeno, Normal ou Grande |
+| **Sons** | Liga ou desliga os sons do menu |
+| **Navegar com o analógico** | Desligue se o analógico do controle se move sozinho |
+
+Na seção **Sistema**, você sai do SofaDeck ou o reinicia, e também reinicia ou desliga o computador.
 
 ## Encontrou um erro?
 
