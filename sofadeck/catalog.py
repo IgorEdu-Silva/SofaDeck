@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from . import duckstation, eden, pcsx2, recomp, rpcs3, stores
+from . import duckstation, eden, pcsx2, places, portable, recomp, rpcs3, scanner, shadps4, stores
 from .paths import CONFIG_HOME, application_dirs
 from .streaming import SERVICES
 
@@ -21,7 +21,7 @@ GAMES = "Jogos"
 OTHERS = "Outros"
 CATEGORY_ORDER = [GAMES, EMULATORS, STORES, APPS, TASKBAR, OTHERS]
 EMULATED, RECOMPILED, FROM_STORES, OTHER_GAMES = GAME_SECTIONS = ["Emuladores", "Recomp", "Lojas", "Outros"]
-CONSOLES = [library.CONSOLE for library in (duckstation, pcsx2, rpcs3, eden)]
+CONSOLES = [library.CONSOLE for library in (duckstation, pcsx2, rpcs3, shadps4.ShadPS4, eden)]
 CHOOSABLE = [GAMES, EMULATORS, STORES, APPS, OTHERS]
 
 OWN_ID = "sofadeck"
@@ -50,6 +50,7 @@ NATIVE_MODES = {
     "pcsx2-qt": NativeMode(("-bigpicture", "-fullscreen")),
     "org.duckstation.DuckStation": NativeMode(("-bigpicture", "-fullscreen")),
     "rpcs3": NativeMode(("--big-picture",)),
+    shadps4.ID: NativeMode(("-b",)),
 }
 
 HEROIC_ID = "com.heroicgameslauncher.hgl"
@@ -67,6 +68,7 @@ LIBRARIES = {
     "pcsx2-qt": pcsx2,
     "org.duckstation.DuckStation": duckstation,
     "rpcs3": rpcs3,
+    shadps4.ID: shadps4.ShadPS4,
     RECOMP_LAUNCHER: recomp,
 }
 
@@ -106,7 +108,8 @@ class App:
 
     @property
     def library(self):
-        return LIBRARIES.get(self.id)
+        found = LIBRARIES.get(self.id)
+        return found(self.command) if isinstance(found, type) else found
 
     @property
     def start_mode(self):
@@ -251,6 +254,27 @@ def store_games(apps):
     return found
 
 
+def found_programs(entries, apps):
+    known = {part.lower() for app in apps.values() for part in app.command}
+    found = {}
+    for entry in entries:
+        key, path = entry["id"], Path(entry["arquivo"])
+        group = scanner.group_of(key)
+        if not group or key in apps or str(path).lower() in known or not places.runs_here(path):
+            continue
+        name, icon, _ = scanner.PROGRAMS[key]
+        app_id = places.id_of(key, path, group)
+        found[app_id] = App(
+            app_id, name, places.icon_of(icon, path), places.command_of(path), EMULATORS if group == "emuladores" else STORES,
+            places.window_keys(key, path), directory=str(path.parent), native=NATIVE_MODES.get(app_id))
+    return found
+
+
+def adjust_ps4(apps):
+    if shadps4.ID in apps and shadps4.has_own_window(Path(apps[shadps4.ID].command[-1])):
+        apps[shadps4.ID].native = None
+
+
 def default_app_id(mime):
     try:
         result = subprocess.run(
@@ -320,6 +344,8 @@ class Catalog:
 
     def reload(self):
         apps = installed_apps(self.directories)
+        apps = {**apps, **found_programs(self.preferences.found_programs, apps)}
+        self._locate_settings(apps)
         apps = {**apps, **store_games(apps), **streaming_apps()}
         order = []
         for launcher in taskbar_launchers(self.taskbar_config):
@@ -334,6 +360,17 @@ class Catalog:
                 apps[app_id].category = category
         self.apps = apps
         self.taskbar_order = order
+
+    @staticmethod
+    def _locate_settings(apps):
+        portable.locate(apps)
+        adjust_ps4(apps)
+
+    def programs_of(self, group):
+        if group == "recomp":
+            return [app for app in self.apps.values() if app.id == RECOMP_LAUNCHER]
+        category = EMULATORS if group == "emuladores" else STORES
+        return [app for app in self.apps.values() if self.original_categories.get(app.id) == category and app.id != RECOMP_LAUNCHER]
 
     def music_app(self):
         return next((app for app in self.apps.values() if app.music), None)

@@ -9,7 +9,7 @@ from PySide6.QtCore import QStandardPaths
 from . import emulators, identity, registry, shell, stores, win32
 from .catalog import (
     APPS, CHOOSABLE, EMULATORS, GAMES, HEROIC_ID, MUSIC_IDS, NATIVE_MODES, OTHERS, STORES, WEB_APP, App, Catalog,
-    store_games, streaming_apps,
+    adjust_ps4, found_programs, store_games, streaming_apps,
 )
 
 START_MENU = "Microsoft/Windows/Start Menu/Programs"
@@ -42,6 +42,7 @@ KNOWN = {
     "pcsx2-qt": ("pcsx2-qt", EMULATORS),
     "rpcs3": ("rpcs3", EMULATORS),
     "eden": ("dev.eden_emu.eden", EMULATORS),
+    "shadps4": ("shadps4", EMULATORS),
 }
 EMULATOR = re.compile(
     r"^(ares|azahar|bizhawk|bsnes|cemu|citra|citron|desmume|dolphin|duckstation|emuhawk|epsxe|fceux|flycast|kega|lime3ds|mame"
@@ -247,9 +248,10 @@ def heroic_games(apps):
     return store_games({HEROIC_ID: apps[HEROIC_ID]})
 
 
-def installed_apps():
+def installed_apps(entries=()):
     games = {**steam_games(), **epic_games(), **gog_games()}
     found = {**packaged_apps(), **shortcut_apps()}
+    found.update(found_programs(entries, found))
     own = {identity.folder_key(app.command[0]) for app in found.values()} & games.keys()
     others = {app_id: app for app_id, app in found.items() if identity.folder_key(app.command[0]) not in own}
     return {**others, **games, **heroic_games(found)}
@@ -282,7 +284,7 @@ def taskbar_programs():
 
 class WindowsCatalog(Catalog):
     def reload(self):
-        apps = {**installed_apps(), **streaming_apps()}
+        apps = {**installed_apps(self.preferences.found_programs), **streaming_apps()}
         order = []
         for pinned in taskbar_programs():
             app = next((app for app in apps.values() if app.command == pinned.command), None) or apps.get(pinned.id) or pinned
@@ -297,3 +299,4 @@ class WindowsCatalog(Catalog):
         self.apps = apps
         self.taskbar_order = order
         emulators.locate(apps)
+        adjust_ps4(apps)

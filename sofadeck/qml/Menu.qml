@@ -57,7 +57,11 @@ Item {
             value: filterNames[core.settings.filter],
             run: () => chooseNamed("Mostrar nas listas", "filter", filterNames)
         }
-    ].concat(core.settings.hasEmulatorGames || core.settings.hasRecompLauncher ? [{
+    ].concat(["lojas", "recomp", "emuladores"].map(kind => ({
+        name: searches[kind].title, title: searches[kind].title, icon: "input-gaming", url: searches[kind].url,
+        value: core.settings.programs[kind].listed ? core.settings.programs[kind].listed + " na lista" : "Procurar",
+        run: () => offerSearch(kind)
+    }))).concat(core.settings.hasEmulatorGames || core.settings.hasRecompLauncher ? [{
         name: gamesTitle, title: gamesTitle, icon: "input-gaming",
         url: "Aparecem na lista Jogos e abrem direto no jogo",
         value: core.settings.list_games ? "Sim" : "Não",
@@ -84,6 +88,12 @@ Item {
             run: () => reportBugs()
         }
     ])
+    property string searching: ""
+    readonly property var searches: ({
+        lojas: { title: "Procurar lojas de jogos", what: "lojas de jogos", found: "Lojas de jogos", url: "Steam, Epic, Ubisoft, GOG, EA, Heroic e outras" },
+        recomp: { title: "Procurar o RecompLauncher", what: "o RecompLauncher", found: "RecompLauncher", url: "Para jogos recompilados" },
+        emuladores: { title: "Procurar emuladores", what: "emuladores", found: "Emuladores", url: "Usa os jogos já configurados em cada um" }
+    })
     readonly property string gamesTitle: "Mostrar os jogos " + [
         core.settings.hasEmulatorGames ? "dos emuladores" : "", core.settings.hasRecompLauncher ? "do RecompLauncher" : ""
     ].filter(name => name).join(" e ") + " na lista Jogos"
@@ -357,6 +367,10 @@ Item {
             menu.showResults(text, items)
         }
 
+        function onProgramsFound(kind, found) {
+            menu.showFound(kind, found)
+        }
+
         function onGroupsChanged() {
             if (menu.library && menu.library.app)
                 menu.library = menu.libraryOf(menu.library.app, menu.library.position)
@@ -496,6 +510,55 @@ Item {
                 ? "Vale para todas as listas. Os jogos dos emuladores têm uma ordem própria" : "Vale para todas as listas",
             namedChoices("sort", sortNames).concat(namedChoices("filter", filterNames)
                 .map(item => Object.assign(item, { title: "Mostrar: " + item.title.toLowerCase() }))))
+    }
+
+    function offerSearch(kind) {
+        const search = searches[kind]
+        choice.open(search.title, "Com a sua permissão, o SofaDeck olha a lista de aplicativos e depois procura " + search.what
+                    + " nas pastas deste computador, pelo nome dos programas. Nada é alterado nem enviado.", [
+            { title: "Permitir e procurar", run: () => startSearch(kind, "") },
+            { title: "Mostrar a pasta", url: "Procura só dentro da pasta que você escolher", run: () => browseFolders(kind, "") }
+        ].concat(core.settings.programs[kind].saved ? [
+            { title: "Esquecer o que foi encontrado", url: "Tira da lista, sem apagar nada do computador", run: () => core.forgetPrograms(kind) }
+        ] : []).concat([{ title: "Agora não", run: () => {} }]))
+    }
+
+    function startSearch(kind, folder) {
+        const started = core.searchPrograms(kind, folder)
+        choice.open("Procurando…", started ? folder || "Olhando a lista de aplicativos e as pastas deste computador"
+                    : "Uma busca já está em andamento", [{ title: "Continuar usando o SofaDeck", run: () => searching = "" }])
+        searching = kind
+    }
+
+    function showFound(kind, found) {
+        const search = searches[kind]
+        const waiting = searching === kind && choice.visible
+        searching = ""
+        if (!waiting) {
+            core.announceSearch(search.title, found.length, found.filter(program => program.new).length)
+            return
+        }
+        if (!found.length) {
+            choice.open("Não encontrei " + search.what, "Não apareceu na lista de aplicativos nem na busca. Você pode mostrar a pasta onde está instalado.", [
+                { title: "Mostrar a pasta", run: () => browseFolders(kind, "") },
+                { title: "Agora não", run: () => {} }
+            ])
+            return
+        }
+        choice.open(search.found, "Já estão na sua lista", [
+            { title: "Pronto", run: () => {} },
+            { title: "Falta algum? Mostrar a pasta", run: () => browseFolders(kind, "") }
+        ].concat(found.map(program => ({ title: program.name, url: program.detail, value: program.new ? "Novo" : "", run: () => {} }))))
+    }
+
+    function browseFolders(kind, folder) {
+        const place = core.foldersIn(folder)
+        const actions = folder ? [
+            { title: "Procurar nesta pasta", run: () => startSearch(kind, folder) },
+            { title: "Pasta anterior", run: () => browseFolders(kind, place.parent) }
+        ] : []
+        choice.open(place.name || "Onde está instalado?", folder || "Escolha a pasta. O SofaDeck só procura dentro dela.",
+                    actions.concat(place.folders.map(found => ({ title: found.name, url: found.detail, run: () => browseFolders(kind, found.path) }))))
     }
 
     function chooseMonitor() {

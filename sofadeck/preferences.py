@@ -43,6 +43,11 @@ class Preferences:
         self.games_announced = self._typed(data, "aviso_de_jogos_visto", bool)
         self.emulator_sort = self._one_of(data, "ordem_dos_emuladores", EMULATOR_SORTS)
         self.grouping_announced = self._typed(data, "aviso_de_agrupamento_visto", bool)
+        self.found_programs = [
+            {"id": str(found["id"]), "arquivo": str(found["arquivo"])}
+            for found in self._typed(data, "programas_encontrados", list)
+            if isinstance(found, dict) and {"id", "arquivo"} <= found.keys()
+        ]
         self.covers = self._one_of(data, "capas_3d", ("", *COVERS))
 
     def _load(self):
@@ -103,6 +108,7 @@ class Preferences:
             "ordem_dos_emuladores": self.emulator_sort,
             "aviso_de_agrupamento_visto": self.grouping_announced,
             "capas_3d": self.covers,
+            "programas_encontrados": self.found_programs,
         }, indent=2, ensure_ascii=False))
         os.replace(temporary, self.path)
 

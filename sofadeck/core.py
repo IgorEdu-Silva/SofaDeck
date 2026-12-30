@@ -9,12 +9,13 @@ from evdev import ecodes as e
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
-from . import artwork, power, recomp, search, startup
+from . import artwork, power, recomp, scanner, search, startup
 from .bugs import BugSender
 from .catalog import CHOOSABLE, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, Game, browser_app
 from .covers import CREDITS, Covers
 from .gamepad import EXTRA_LABELS
 from .paths import PACKAGE
+from .scan import ProgramSearch, subfolders
 from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, SIZES, SORTS
 from .screens import Screens
 from .spotify import library as music_library
@@ -96,6 +97,7 @@ class Core(QObject):
     toast = Signal(str, str, str)
     hint = Signal(str, str, str)
     closeUnfinished = Signal(str)
+    programsFound = Signal(str, list)
     coverOffer = Signal(str, str, int)
     windowsChanged = Signal()
     viewChanged = Signal()
@@ -187,6 +189,10 @@ class Core(QObject):
         self.covers_requested = False
         self.recomp_covers = Covers(self)
         self.recomp_covers.stored.connect(self._covers_stored)
+
+        self.program_search = ProgramSearch(self)
+        self.program_search.finished.connect(self._programs_found)
+        self.known_programs = set()
 
         self.repeat = QTimer(self)
         self.repeat.timeout.connect(self._repeat)
@@ -1415,6 +1421,7 @@ class Core(QObject):
             "emulator_sort": preferences.emulator_sort,
             "covers": preferences.covers,
             "coverCredits": CREDITS,
+            "programs": self._program_counts(),
             "skip_setup": preferences.skip_setup,
             "hasEmulatorGames": any(app.id != RECOMP_LAUNCHER for app in self.catalog.libraries()),
             "hasRecompLauncher": any(app.id == RECOMP_LAUNCHER for app in self.catalog.libraries()),
@@ -1450,6 +1457,54 @@ class Core(QObject):
             if name == "covers" and value == "sim":
                 self._request_covers()
             self.groupsChanged.emit()
+
+    @Slot(str, result="QVariantMap")
+    def foldersIn(self, folder):
+        return subfolders(folder)
+
+    @Slot(str, str, result=bool)
+    def searchPrograms(self, group, folder):
+        self.known_programs = {app.id for app in self.catalog.apps.values()}
+        return self.program_search.start(group, folder)
+
+    def _programs_found(self, group, found):
+        preferences = self.catalog.preferences
+        kept = {entry["id"]: entry for entry in preferences.found_programs}
+        preferences.found_programs = list({**kept, **{entry["id"]: entry for entry in found if entry["id"] not in self.known_programs}}.values())
+        self._keep_programs()
+        self.programsFound.emit(group, [
+            {"name": app.name, "detail": self._games_text(app), "new": app.id not in self.known_programs}
+            for app in sorted(self.catalog.programs_of(group), key=lambda app: (app.id in self.known_programs, app.name.lower()))
+        ])
+
+    def _games_text(self, app):
+        if not app.library:
+            return ""
+        amount = len(self.catalog.games(app))
+        return "Nenhum jogo configurado nele" if not amount else f"{amount} jogo{'s' if amount > 1 else ''} na configuração dele"
+
+    @Slot(str, int, int)
+    def announceSearch(self, title, amount, new):
+        self.toast.emit("input-gaming", title, f"{amount} na lista, {new} novo{'s' if new != 1 else ''}" if amount else "Veja em Configurações")
+
+    @Slot(str)
+    def forgetPrograms(self, group):
+        preferences = self.catalog.preferences
+        preferences.found_programs = [entry for entry in preferences.found_programs if scanner.group_of(entry["id"]) != group]
+        self._keep_programs()
+
+    def _keep_programs(self):
+        try:
+            self.catalog.preferences.save()
+        except OSError as error:
+            self._warn("Não foi possível salvar", error.strerror)
+        self.catalog.reload()
+        self.settingsChanged.emit()
+        self.groupsChanged.emit()
+
+    def _program_counts(self):
+        saved = [scanner.group_of(entry["id"]) for entry in self.catalog.preferences.found_programs]
+        return {group: {"listed": len(self.catalog.programs_of(group)), "saved": saved.count(group)} for group in scanner.GROUPS}
 
     @Slot(str)
     def chooseMonitor(self, name):
