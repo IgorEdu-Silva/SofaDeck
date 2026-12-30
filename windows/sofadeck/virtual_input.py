@@ -68,6 +68,10 @@ class VirtualInput:
             if step:
                 win32.send(win32.mouse_input(flag, step))
 
+    @staticmethod
+    def clipboard():
+        return QGuiApplication.clipboard().text()
+
     def paste(self, text, submit):
         clipboard = QGuiApplication.clipboard()
         previous = QMimeData()

@@ -1,6 +1,6 @@
 from .covers import saved
 from .gamelist import (
-    by_name, cached_texts, cover, covers_folder, disc_serial, folder_files, read_cache, readable_name, share_covers,
+    by_name, cached_texts, configured, cover, covers_folder, disc_serial, folder_files, read_cache, readable_name, share_covers,
 )
 from .paths import CONFIG_HOME
 
@@ -21,6 +21,10 @@ def games():
         found.append({"name": name, "path": str(path), "code": serial,
                       "cover": cover(covers, serial, path.stem, title) or saved(CONSOLE, serial)})
     return by_name(share_covers(found))
+
+
+def achievements_on():
+    return ("Enabled", "true") in configured(CONFIG, "Achievements", "Enabled")
 
 
 def game_arguments(path):

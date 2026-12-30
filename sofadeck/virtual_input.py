@@ -89,6 +89,11 @@ class VirtualInput:
             QTimer.singleShot(900, lambda: write_clipboard(*previous))
         return True
 
+    @staticmethod
+    def clipboard():
+        content = read_clipboard()
+        return content[0].decode(errors="replace") if content and content[1].startswith("text/") else ""
+
     def close(self):
         self.release_all()
         self.device.close()

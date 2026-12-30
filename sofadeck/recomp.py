@@ -16,6 +16,7 @@ SITE_IS_SLOW = "recomplauncher.com was slow"
 PROCESS = "recomplauncher"
 SHELF = "recomplauncher"
 CONSOLE = ""
+DETAILS = ("cover", "grid", "hero", "origin", "game", "retroachievements")
 DIRECT_OPTIONS = {"bloodborne-pc": "--play"}
 artwork_read = {"time": None, "games": {}}
 
@@ -60,7 +61,7 @@ def game_artwork():
     if artwork_read["time"] != moment:
         try:
             entries = json.loads((HOME / "cache/pc-catalog.json").read_text())["apps"]
-            games = {entry["id"]: {kind: entry.get(kind) for kind in ("cover", "grid", "hero")} for entry in entries}
+            games = {entry["id"]: {kind: entry.get(kind) for kind in DETAILS} for entry in entries}
         except (OSError, ValueError, KeyError, TypeError):
             games = {}
         artwork_read.update(time=moment, games=games)

@@ -1,6 +1,6 @@
 import re
 
-from . import artwork, catalog, core, eden, emulators, recomp, shadps4, win32
+from . import artwork, catalog, core, eden, emulators, recomp, recomp_achievements, shadps4, steam_achievements, win32
 from .paths import CONFIG_HOME, DATA_HOME
 from .programs import default_browser, steam_folder
 from .spotify import hub as music_hub
@@ -25,9 +25,12 @@ def adapt():
     recomp.HOME = next(
         (home / "com.recomplauncher.app" for home in (DATA_HOME, CONFIG_HOME) if (home / "com.recomplauncher.app").is_dir()),
         recomp.HOME)
+    recomp_achievements.FOLDER = recomp.HOME / "achievements"
     steam = steam_folder()
     if steam:
         artwork.STEAM_CACHE = steam / "appcache" / "librarycache"
+        steam_achievements.STEAM = steam
+        steam_achievements.STATS = steam / "appcache" / "stats"
     music_library.CACHES = (
         DATA_HOME / "Spotify", CONFIG_HOME / "Spotify", SPOTIFY_PACKAGE / "LocalCache/Spotify",
         SPOTIFY_PACKAGE / "LocalCache/Local/Spotify", SPOTIFY_PACKAGE / "LocalState/Spotify",

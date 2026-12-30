@@ -10,12 +10,14 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 from . import artwork, power, recomp, scanner, search, startup
+from .achievements import KEY_PAGE, SYSTEMS
 from .bugs import BugSender
 from .catalog import CHOOSABLE, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, Game, browser_app
 from .covers import CREDITS, Covers
 from .gamepad import EXTRA_LABELS
 from .paths import PACKAGE
 from .scan import ProgramSearch, subfolders
+from .showcase import RETRO, Showcase
 from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, SIZES, SORTS
 from .screens import Screens
 from .spotify import library as music_library
@@ -97,7 +99,10 @@ class Core(QObject):
     toast = Signal(str, str, str)
     hint = Signal(str, str, str)
     closeUnfinished = Signal(str)
+    achievementsChanged = Signal()
+    summaryChanged = Signal()
     programsFound = Signal(str, list)
+    accountRequested = Signal()
     coverOffer = Signal(str, str, int)
     windowsChanged = Signal()
     viewChanged = Signal()
@@ -190,6 +195,14 @@ class Core(QObject):
         self.recomp_covers = Covers(self)
         self.recomp_covers.stored.connect(self._covers_stored)
 
+        self.showcase = Showcase(self)
+        self.showcase.panelChanged.connect(self.achievementsChanged)
+        self.showcase.summaryChanged.connect(self.summaryChanged)
+        self.retro = self.showcase.retro
+        self.retro.accountChanged.connect(self.settingsChanged)
+        self.retro.connected.connect(self._account_connected)
+        self.retro.refused.connect(self._account_refused)
+        self.wanted_achievements = None
         self.program_search = ProgramSearch(self)
         self.program_search.finished.connect(self._programs_found)
         self.known_programs = set()
@@ -260,10 +273,18 @@ class Core(QObject):
     def view(self):
         return self._view
 
+    def _achievements_kind(self, entry):
+        return self.showcase.kind(entry)
+
+    def _entry(self, app_id, path):
+        app = self.catalog.apps.get(app_id)
+        return self.catalog.game(app, path) if app and app.library and path else app if not path else None
+
     def _app_item(self, app):
         return {
             "id": app.id, "key": app.id, "name": app.name, "icon": app.icon, "category": app.category,
             "library": app.library is not None, "detail": self.usage.text(app.id), "section": app.section, **artwork.for_app(app),
+            "achievements": self._achievements_kind(app),
         }
 
     def _saved_item(self, key, name):
@@ -285,6 +306,7 @@ class Core(QObject):
             "id": game.app.id, "key": game.id, "name": game.name, "icon": game.app.icon, "path": game.path,
             "library": False, "category": GAMES, "cover": game.cover, "hero": game.hero, "detail": self.usage.text(game.id),
             "section": game.section, "console": game.app.library.CONSOLE,
+            "achievements": self._achievements_kind(game),
         }
 
     def _item(self, entry):
@@ -371,6 +393,90 @@ class Core(QObject):
             return
         absent = total - found
         self.toast.emit("folder-download", "Capas dos jogos prontas", f"{found} de {total}" if absent else "")
+
+    @Property("QVariantMap", notify=achievementsChanged)
+    def achievements(self):
+        return self.showcase.panel
+
+    @Property("QVariantMap", notify=summaryChanged)
+    def achievementSummary(self):
+        return self.showcase.summary
+
+    @Slot(str, str)
+    def selectGame(self, app_id, path):
+        self.showcase.select(self._entry(app_id, path))
+
+    @Slot(str, str)
+    def showAchievements(self, app_id, path):
+        entry = self._entry(app_id, path)
+        kind = self._achievements_kind(entry) if entry else ""
+        if not kind:
+            return
+        if kind != RETRO or self.retro.active:
+            self.showcase.open(entry, kind != RETRO or entry.console not in SYSTEMS or entry.app.library.achievements_on())
+            return
+        self.wanted_achievements = (app_id, path)
+        self.accountRequested.emit()
+
+    @Slot()
+    def closeAchievements(self):
+        self.showcase.close()
+
+    @Slot()
+    def openAchievementsEmulator(self):
+        app_id = self.showcase.panel.get("app", "")
+        self.showcase.close()
+        self.launch(app_id)
+
+    @Slot()
+    def manageAccount(self):
+        self.wanted_achievements = None
+        self.accountRequested.emit()
+
+    @Slot()
+    def typeAccountName(self):
+        self._open_keyboard("account_name", "Nome de usuário no RetroAchievements")
+
+    @Slot()
+    def typeAccountKey(self):
+        self._open_keyboard("account_key", "Chave da API (Web API Key) do RetroAchievements")
+
+    @Slot()
+    def pasteAccountKey(self):
+        self._receive_key(self.output.clipboard())
+
+    @Slot()
+    def openAccountPage(self):
+        self._open_page(KEY_PAGE, "RetroAchievements")
+
+    @Slot()
+    def disconnectAccount(self):
+        try:
+            self.retro.disconnect_account()
+        except OSError as error:
+            self._warn("Não foi possível desconectar", error.strerror)
+
+    def _receive_key(self, text):
+        if not self.retro.set_key(text):
+            self._warn("Essa não parece ser a chave", "Copie a Web API Key na página do RetroAchievements")
+        self._continue_account()
+
+    def _continue_account(self):
+        if self.retro.connecting:
+            self.toast.emit("input-gaming", "Conectando ao RetroAchievements", "")
+        else:
+            self.accountRequested.emit()
+
+    def _account_connected(self):
+        self.toast.emit("input-gaming", "RetroAchievements conectado", self.retro.name)
+        wanted, self.wanted_achievements = self.wanted_achievements, None
+        if wanted and self._view == MENU:
+            self.showAchievements(*wanted)
+
+    def _account_refused(self, reason):
+        self._warn(reason, "Confira os dados e tente de novo")
+        if self._view == MENU:
+            self.accountRequested.emit()
 
     @Slot(str, result=bool)
     def isPinned(self, key):
@@ -1270,6 +1376,15 @@ class Core(QObject):
             if text.strip():
                 self.streaming.search(text.strip())
             return
+        if target in ("account_name", "account_key"):
+            self._set_view(MENU)
+            if target == "account_key":
+                self._receive_key(text)
+                return
+            if text.strip():
+                self.retro.set_name(text)
+            self._continue_account()
+            return
         self._set_view(HIDDEN)
         if text and not self.output.paste(text, submit):
             self._warn("Não foi possível colar o texto")
@@ -1277,6 +1392,8 @@ class Core(QObject):
     @Slot()
     def cancelKeyboard(self):
         self._set_view(self.keyboard_return)
+        if self.keyboard_target in ("account_name", "account_key"):
+            self.accountRequested.emit()
 
     @Slot()
     def hide(self):
@@ -1422,6 +1539,10 @@ class Core(QObject):
             "covers": preferences.covers,
             "coverCredits": CREDITS,
             "programs": self._program_counts(),
+            "hasAchievements": any(app.library.CONSOLE in SYSTEMS for app in self.catalog.libraries()),
+            "account": self.retro.name if self.retro.active else "",
+            "accountName": self.retro.draft_name,
+            "accountKey": bool(self.retro.draft_key),
             "skip_setup": preferences.skip_setup,
             "hasEmulatorGames": any(app.id != RECOMP_LAUNCHER for app in self.catalog.libraries()),
             "hasRecompLauncher": any(app.id == RECOMP_LAUNCHER for app in self.catalog.libraries()),
@@ -1550,6 +1671,9 @@ class Core(QObject):
             self._warn(title, detail)
 
     def _open_bug_page(self, address):
+        self._open_page(address, "Reportar bugs")
+
+    def _open_page(self, address, name):
         command = ["xdg-open", address]
         browser = browser_app(self.catalog.apps)
         if not browser:
@@ -1561,7 +1685,7 @@ class Core(QObject):
 
         def activated(found):
             if not found:
-                self._spawn(browser, command, "Reportar bugs")
+                self._spawn(browser, command, name)
                 return
             self._start_process(browser, command)
             self._activated(browser, True)

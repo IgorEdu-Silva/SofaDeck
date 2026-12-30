@@ -75,6 +75,11 @@ Item {
         url: "Imagens de " + core.settings.coverCredits,
         value: core.settings.covers === "sim" ? "Sim" : "Não",
         run: () => core.choose("covers", core.settings.covers === "sim" ? "nao" : "sim")
+    }] : []).concat(core.settings.hasAchievements ? [{
+        name: "Conquistas do RetroAchievements", title: "Conquistas do RetroAchievements", icon: "input-gaming",
+        url: "Opcional, para jogos de PlayStation 1 e PlayStation 2",
+        value: core.settings.account || "Desligado",
+        run: () => core.manageAccount()
     }] : []).concat(core.settings.hasRecompLauncher ? [{
         name: "Pular configurações e ir direto para o jogo", title: "Pular configurações e ir direto para o jogo", icon: "input-gaming",
         url: "Jogos do RecompLauncher, quando disponível",
@@ -168,11 +173,12 @@ Item {
     readonly property var platforms: grouped ? [...new Set(sectionItems.map(game => game.console))] : []
     property string platformName: ""
     readonly property int platform: Math.max(0, platforms.indexOf(platformName))
-    readonly property bool covered: consent.visible || coverOffer.visible || guide.visible || musicPanel.visible || choice.visible
+    readonly property bool covered: consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible
     readonly property bool circular: showingGames || (library !== null && library.playable > 0 && core.gameSections.length > 0)
     readonly property var items: library ? library.items : showingHome ? homeRows[row].items
         : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
     readonly property var selectedItem: items[Math.min(view.currentIndex, items.length - 1)] || null
+    readonly property string selectedKey: selectedItem && selectedItem.key && !showingSettings ? selectedItem.key : ""
     readonly property bool compact: !showingHome && !showingSettings && !circular && !(library && library.playable) && items.length > 14
     readonly property var view: showingHome && homeLists[row] ? homeLists[row] : showingSettings ? settingsList : circular ? carousel : compact ? grid : strip
     readonly property bool canChange: selectedItem !== null && selectedItem.key !== undefined && !showingOpen && !showingSettings && groups[group].name !== systemGroup
@@ -203,6 +209,10 @@ Item {
     }
 
     function act(name) {
+        if (achievements.visible) {
+            achievements.act(name)
+            return
+        }
         if (coverOffer.visible) {
             coverOffer.act(name)
             return
@@ -245,13 +255,22 @@ Item {
         }
     }
 
+    function selectGame() {
+        const app = selectedKey ? selectedItem : null
+        core.selectGame(app ? app.id : "", app && app.path || "")
+    }
+
+    onSelectedKeyChanged: selectGame()
+
     function reset() {
         choice.close()
         guide.visible = false
         musicPanel.visible = false
         coverOffer.visible = false
+        core.closeAchievements()
         core.dismissNotice()
         library = null
+        selectGame()
     }
 
     function moveRow(amount) {
@@ -371,6 +390,10 @@ Item {
             menu.showFound(kind, found)
         }
 
+        function onAccountRequested() {
+            menu.showAccount()
+        }
+
         function onGroupsChanged() {
             if (menu.library && menu.library.app)
                 menu.library = menu.libraryOf(menu.library.app, menu.library.position)
@@ -392,6 +415,26 @@ Item {
         choice.open("A aplicação não foi fechada por completo", name + " continua aberto. Deseja fechar?", [
             { title: "Sim", url: "O que não foi salvo pode ser perdido", run: () => core.forceClose() },
             { title: "Não", run: () => {} }
+        ])
+    }
+
+    function showAccount() {
+        const settings = core.settings
+        if (settings.account) {
+            choice.open("RetroAchievements", "Conectado como " + settings.account
+                + ". Para ver as conquistas, abra as opções de um jogo de PlayStation 1 ou 2.", [
+                { title: "Voltar", run: () => {} },
+                { title: "Desconectar", url: "Apaga a chave guardada neste computador", run: () => core.disconnectAccount() }
+            ])
+            return
+        }
+        choice.open("Conectar ao RetroAchievements", "Opcional. Mostra aqui as conquistas da sua conta. "
+            + "O SofaDeck usa seu nome de usuário e a chave de consulta do site, e nunca pede a sua senha.", [
+            { title: "Nome de usuário", value: settings.accountName || "Digitar", run: () => core.typeAccountName() },
+            { title: "Abrir o site para copiar a chave", url: "Entre na sua conta e copie a Web API Key", run: () => core.openAccountPage() },
+            { title: "Colar a chave copiada", value: settings.accountKey ? "Pronta" : "", run: () => core.pasteAccountKey() },
+            { title: "Digitar a chave", run: () => core.typeAccountKey() },
+            { title: "Agora não", run: () => {} }
         ])
     }
 
@@ -458,7 +501,10 @@ Item {
             return
         const app = selectedItem
         const tab = groups[group].name
-        const first = [{ title: "Abrir", run: () => open(view.currentIndex) }].concat(pinActions(app))
+        const first = [{ title: "Abrir", run: () => open(view.currentIndex) }].concat(app.achievements ? [{
+            title: "Conquistas", value: app.achievements !== "retro" || core.settings.account ? "" : "Ligar",
+            run: () => core.showAchievements(app.id, app.path || "")
+        }] : []).concat(pinActions(app))
         if (library || showingHome) {
             choice.open(app.name, app.detail || "", first)
             return
@@ -866,22 +912,70 @@ Item {
         width: parent.width * 0.8
         spacing: 10 * Theme.unit
 
-        Rectangle {
-            visible: menu.circular && consoleName.text !== ""
+        Row {
+            visible: consolePill.shown || achievementPill.shown
             anchors.horizontalCenter: parent.horizontalCenter
-            width: consoleName.implicitWidth + 40 * Theme.unit
-            height: 44 * Theme.unit
-            radius: height / 2
-            color: "#d9272e39"
+            spacing: 12 * Theme.unit
 
-            Text {
-                id: consoleName
-                anchors.centerIn: parent
-                text: menu.selectedItem && menu.selectedItem.console ? (menu.grouped ? "Jogos do " : "") + menu.selectedItem.console : ""
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.pixelSize: 24 * Theme.unit
-                font.weight: Font.DemiBold
+            Rectangle {
+                id: consolePill
+                readonly property bool shown: menu.circular && consoleName.text !== ""
+                visible: shown
+                width: consoleName.implicitWidth + 40 * Theme.unit
+                height: 44 * Theme.unit
+                radius: height / 2
+                color: "#d9272e39"
+
+                Text {
+                    id: consoleName
+                    anchors.centerIn: parent
+                    text: menu.selectedItem && menu.selectedItem.console ? (menu.grouped ? "Jogos do " : "") + menu.selectedItem.console : ""
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    font.pixelSize: 24 * Theme.unit
+                    font.weight: Font.DemiBold
+                }
+            }
+
+            Rectangle {
+                id: achievementPill
+
+                readonly property var summary: core.achievementSummary
+                readonly property bool shown: menu.selectedKey !== "" && summary.key === menu.selectedKey
+
+                visible: shown
+                width: achievementCount.implicitWidth + 40 * Theme.unit
+                height: 44 * Theme.unit
+                radius: height / 2
+                color: "#d9272e39"
+
+                Row {
+                    id: achievementCount
+                    anchors.centerIn: parent
+                    spacing: 14 * Theme.unit
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 96 * Theme.unit
+                        height: 8 * Theme.unit
+                        radius: height / 2
+                        color: "#4d5666"
+
+                        Rectangle {
+                            width: achievementPill.shown ? parent.width * achievementPill.summary.earned / achievementPill.summary.total : 0
+                            height: parent.height
+                            radius: height / 2
+                            color: "#e0b058"
+                        }
+                    }
+
+                    Text {
+                        text: achievementPill.shown ? achievementPill.summary.earned + " de " + achievementPill.summary.total + " conquistas" : ""
+                        color: Theme.text
+                        font.pixelSize: 24 * Theme.unit
+                        font.weight: Font.DemiBold
+                    }
+                }
             }
         }
 
@@ -1069,6 +1163,11 @@ Item {
 
     MusicPanel {
         id: musicPanel
+        anchors.fill: parent
+    }
+
+    Achievements {
+        id: achievements
         anchors.fill: parent
     }
 
