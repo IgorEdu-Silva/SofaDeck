@@ -14,6 +14,7 @@ Item {
         ? [{ name: "Itens ocultos (" + core.hiddenItems.length + ")", icon: "view-hidden", run: () => showHidden() }]
         : [])
     readonly property string settingsGroup: "Configurações"
+    readonly property var openingNames: ({ "um_de_cada": "Um de cada", "sorteio": "Sortear", "desligada": "Desligada" })
     readonly property var settingsItems: [
         {
             name: "Abrir ao iniciar o computador", title: "Abrir ao iniciar o computador", icon: "preferences-system",
@@ -40,6 +41,12 @@ Item {
             name: "Sons", title: "Sons", icon: "preferences-system",
             value: core.settings.sounds ? "Ligado" : "Desligado",
             run: () => core.choose("sounds", !core.settings.sounds)
+        },
+        {
+            name: "Animação de abertura", title: "Animação de abertura", icon: "preferences-system",
+            url: "Aparece quando o SofaDeck é iniciado",
+            value: openingNames[core.settings.opening],
+            run: () => chooseNamed("Animação de abertura", "opening", openingNames)
         },
         {
             name: "Navegar com o analógico", title: "Navegar com o analógico", icon: "preferences-system",
@@ -173,7 +180,7 @@ Item {
     readonly property var platforms: grouped ? [...new Set(sectionItems.map(game => game.console))] : []
     property string platformName: ""
     readonly property int platform: Math.max(0, platforms.indexOf(platformName))
-    readonly property bool covered: consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible
+    readonly property bool covered: core.opening || consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible
     readonly property bool circular: showingGames || (library !== null && library.playable > 0 && core.gameSections.length > 0)
     readonly property var items: library ? library.items : showingHome ? homeRows[row].items
         : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
@@ -670,6 +677,7 @@ Item {
                 width: Math.min(natural, header.width - 2 * ((musicChip.visible ? musicChip.width : clock.width) + previous.width + 80 * Theme.unit))
                 model: menu.groups.map(group => group.name)
                 selected: menu.group
+                following: true
                 onChosen: position => menu.show(position)
             }
 

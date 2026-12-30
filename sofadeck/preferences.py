@@ -7,6 +7,7 @@ SORTS = ("nome", "mais_usados", "recentes")
 FILTERS = ("todos", "usados", "nunca_usados")
 EMULATOR_SORTS = ("agrupado", "nome", "console")
 COVERS = ("sim", "nao")
+OPENINGS = ("um_de_cada", "sorteio", "desligada")
 SIZES = {"pequeno": 0.85, "normal": 1.0, "grande": 1.12}
 MODE_SHORTCUT = ["select", "start"]
 DEFAULT_PATH = CONFIG_HOME / "sofadeck" / "preferencias.json"
@@ -35,6 +36,7 @@ class Preferences:
         self.size = self._one_of(data, "tamanho", tuple(SIZES), "normal")
         self.monitor = self._typed(data, "monitor", str)
         self.sounds = data.get("sons") is not False
+        self.opening = self._one_of(data, "animacao_de_abertura", OPENINGS)
         self.stick = data.get("navegar_com_analogico") is not False
         self.introduced = self._typed(data, "apresentacao_vista", bool)
         self.list_games = self._typed(data, "jogos_dos_emuladores_na_lista", bool)
@@ -99,6 +101,7 @@ class Preferences:
             "tamanho": self.size,
             "monitor": self.monitor,
             "sons": self.sounds,
+            "animacao_de_abertura": self.opening,
             "navegar_com_analogico": self.stick,
             "apresentacao_vista": self.introduced,
             "jogos_dos_emuladores_na_lista": self.list_games,

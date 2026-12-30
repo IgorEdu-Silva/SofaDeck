@@ -46,6 +46,10 @@ Window {
         target: core
 
         function onAction(name) {
+            if (core.opening) {
+                core.finishOpening()
+                return
+            }
             if (introduction.shown) {
                 introduction.act(name)
                 return
@@ -118,6 +122,7 @@ Window {
 
         Item {
             anchors.fill: parent
+            opacity: opening.opacity < 1 ? 1 : 0
             layer.enabled: introduction.opacity > 0
             layer.effect: MultiEffect {
                 blurEnabled: true
@@ -140,7 +145,17 @@ Window {
         Introduction {
             id: introduction
             anchors.fill: parent
-            shown: core.introducing && root.shownView === "menu"
+            shown: core.introducing && !core.opening && root.shownView === "menu"
+        }
+
+        Loader {
+            id: opening
+            anchors.fill: parent
+            active: core.opening || opacity > 0
+            opacity: core.opening ? 1 : 0
+            sourceComponent: Opening { running: core.opening && root.open }
+
+            Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.InOutQuad } }
         }
     }
 

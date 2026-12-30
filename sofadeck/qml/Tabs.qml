@@ -4,6 +4,8 @@ ListView {
     id: tabs
 
     property int selected: 0
+    property bool following: false
+    readonly property real focusMargin: following ? Math.max(0, (width - widthOf((model || [])[selected] || "", metrics.height)) / 2) : 0
     readonly property real natural: (model || []).reduce((sum, name) => sum + widthOf(name, metrics.height) + spacing, 4 * Theme.unit - spacing)
     signal chosen(int position)
 
@@ -20,9 +22,9 @@ ListView {
     orientation: ListView.Horizontal
     spacing: 32 * Theme.unit
     currentIndex: selected
-    highlightMoveDuration: 120
-    preferredHighlightBegin: 0
-    preferredHighlightEnd: width
+    highlightMoveDuration: following ? 260 : 120
+    preferredHighlightBegin: focusMargin
+    preferredHighlightEnd: width - focusMargin
     highlightRangeMode: ListView.ApplyRange
     clip: true
 
@@ -30,9 +32,15 @@ ListView {
         required property int index
         required property string modelData
         readonly property bool active: index === tabs.selected
+        readonly property real hiddenLeft: Math.max(0, tabs.contentX - x)
+        readonly property real hiddenRight: Math.max(0, x + width - tabs.contentX - tabs.width)
+        readonly property real shown: tabs.following ? Math.max(0, 1 - Math.max(hiddenLeft, hiddenRight) / width) : 1
 
         width: tabs.widthOf(modelData, metrics.height)
         height: tabs.height
+        opacity: Math.max(0, (shown - 0.5) * 2)
+        scale: shown
+        transformOrigin: hiddenLeft > 0 ? Item.Right : Item.Left
 
         Text {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }

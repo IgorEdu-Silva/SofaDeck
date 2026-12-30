@@ -1,4 +1,5 @@
 import os
+import random
 import signal
 import subprocess
 import time
@@ -12,13 +13,15 @@ from PySide6.QtGui import QGuiApplication
 from . import artwork, power, recomp, scanner, search, startup
 from .achievements import KEY_PAGE, SYSTEMS
 from .bugs import BugSender
-from .catalog import CHOOSABLE, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, Game, browser_app
+from .catalog import (
+    APPS, CHOOSABLE, EMULATORS, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, STORES, Game, browser_app,
+)
 from .covers import CREDITS, Covers
 from .gamepad import EXTRA_LABELS
 from .paths import PACKAGE
 from .scan import ProgramSearch, subfolders
 from .showcase import RETRO, Showcase
-from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, SIZES, SORTS
+from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, OPENINGS, SIZES, SORTS
 from .screens import Screens
 from .spotify import library as music_library
 from .streaming import SERVICES
@@ -69,8 +72,12 @@ CLOSE_CHECK = 250
 CLOSE_LIMIT = 3
 
 SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"} | TRIGGERS, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
-CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "stick": (True, False),
+CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "opening": OPENINGS, "stick": (True, False),
            "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS}
+
+OPENING_GROUPS = (GAMES, EMULATORS, STORES, APPS)
+OPENING_LIMIT = 4
+OPENING_GAME = str(PACKAGE / "introducao/jogos.svg")
 
 INTRODUCED_GROUPS = [
     {"name": name, "icon": str(PACKAGE / "introducao" / f"{drawing}.svg"), "tint": tint}
@@ -115,6 +122,7 @@ class Core(QObject):
     captureChanged = Signal()
     noticeChanged = Signal()
     introducingChanged = Signal()
+    openingChanged = Signal()
     searched = Signal(str, "QVariantList")
     sound = Signal(str)
     quitRequested = Signal()
@@ -148,6 +156,7 @@ class Core(QObject):
         self._keyboard = {"title": ""}
         self._open_windows = []
         self._leaving = False
+        self._opening = catalog.preferences.opening != "desligada"
         self._loading = {}
         self._loading_help = False
         self.window_details = []
@@ -680,6 +689,35 @@ class Core(QObject):
             self._warn("Não foi possível salvar", error.strerror)
         self.launch(app.id)
 
+    @Property(bool, notify=openingChanged)
+    def opening(self):
+        return self._opening
+
+    @Property("QVariantList", constant=True)
+    def openingItems(self):
+        listed = dict(self.catalog.groups(self.usage))
+        installed = [
+            [self._opening_item(entry) for entry in listed.get(name, ()) if entry.id not in SERVICES] for name in OPENING_GROUPS
+        ]
+        installed = [[item for item in items if item["cover"]] or items for items in installed if items]
+        if self.catalog.preferences.opening == "sorteio" and installed:
+            pool = random.choice([*installed, sum(installed, [])])
+            return random.sample(pool, min(OPENING_LIMIT, len(pool)))
+        return [items[0] for items in installed]
+
+    @staticmethod
+    def _opening_item(entry):
+        if isinstance(entry, Game):
+            return {"icon": OPENING_GAME, "cover": entry.cover}
+        return {"icon": entry.icon, "cover": artwork.for_app(entry).get("cover", "")}
+
+    @Slot()
+    def finishOpening(self):
+        if self._opening:
+            self._opening = False
+            self.openingChanged.emit()
+            self.games_hint.start()
+
     @Property(bool, notify=introducingChanged)
     def introducing(self):
         return not self.catalog.preferences.introduced
@@ -705,7 +743,7 @@ class Core(QObject):
 
     def _announce_games(self):
         preferences = self.catalog.preferences
-        if self._view != MENU or self.introducing or preferences.games_announced:
+        if self._view != MENU or self._opening or self.introducing or preferences.games_announced:
             return
         owners = [app for app in self.catalog.libraries() if self.catalog.games(app)]
         if not owners:
@@ -1132,6 +1170,8 @@ class Core(QObject):
                 self.games_hint.start()
         if view != self._view:
             self.displays.refresh()
+        if view != MENU:
+            self.finishOpening()
         self._view = view
         self.music.watch(view in (MENU, MUSIC) and self._music_accepted())
         self._stop_repeat()
@@ -1528,6 +1568,7 @@ class Core(QObject):
             "modeShortcut": self._button_text(preferences.mode_shortcut),
             "closeShortcut": self._button_text(preferences.close_shortcut),
             "sounds": preferences.sounds,
+            "opening": preferences.opening,
             "stick": preferences.stick,
             "sort": preferences.sort,
             "filter": preferences.filter,
