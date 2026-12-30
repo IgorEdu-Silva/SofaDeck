@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 
 import evdev
@@ -8,6 +9,11 @@ STEAM_VIRTUAL_PAD = (0x28DE, 0x11FF)
 NINTENDO = 0x057E
 SONY = 0x054C
 MICROSOFT = 0x045E
+FAMILY_DRIVERS = {"playstation": "sony", "sony": "sony", "nintendo": "nintendo"}
+FAMILY_NAMES = {
+    "xbox": ("xbox", "x-box"), "sony": ("playstation", "dualsense", "dualshock"),
+    "nintendo": ("nintendo", "joy-con", "switch pro"),
+}
 SWAPPED_DRIVERS = {"xpad", "xpadneo", "microsoft"}
 STICK_THRESHOLD = 0.55
 STICK_RELEASE = 0.35
@@ -39,6 +45,11 @@ LABELS = {
     "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB", "l2": "LT", "r2": "RT",
              "select": "Select", "start": "Start", "guide": "Guide"},
 }
+
+SHARE_PADS = {0x05C4, 0x09CC, 0x0BA0}
+SELECT_PADS = {0x0268}
+LABELS["ps4"] = {**LABELS["sony"], "select": "Share"}
+LABELS["ps3"] = {**LABELS["sony"], "select": "Select", "start": "Start"}
 
 EXTRA_LABELS = {"l3": "L3", "r3": "R3", "up": "↑", "down": "↓", "left": "←", "right": "→"}
 
@@ -88,7 +99,15 @@ class Pad(QObject):
         self.notifier.activated.connect(self._read)
 
     def _family(self):
-        return {NINTENDO: "nintendo", SONY: "sony"}.get(self.device.info.vendor, "xbox")
+        known = {NINTENDO: "nintendo", SONY: "sony", MICROSOFT: "xbox"}.get(self.device.info.vendor)
+        name = self.device.name.lower()
+        named = (family for family, words in FAMILY_NAMES.items() if any(word in name for word in words))
+        return known or FAMILY_DRIVERS.get(driver_name(self.device.path)) or next(named, "xbox")
+
+    @property
+    def labels(self):
+        product = self.device.info.product if self.device and self.device.info.vendor == SONY else None
+        return "ps4" if product in SHARE_PADS else "ps3" if product in SELECT_PADS else self.family
 
     def _button_map(self):
         buttons = dict(BASE_BUTTONS)
@@ -216,10 +235,13 @@ class PadHub(QObject):
     pressed = Signal(str)
     released = Signal(str)
     connectedChanged = Signal()
+    labelsChanged = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.pads = []
+        self.last_used = None
+        self.shown_labels = LABELS["xbox"]
         self.rejected = set()
         self.grab = False
         self.scanner = QTimer(self, interval=1500)
@@ -241,16 +263,21 @@ class PadHub(QObject):
                 continue
             except OSError:
                 continue
-            pad.pressed.connect(self.pressed)
+            pad.pressed.connect(partial(self._pressed, pad))
             pad.released.connect(self.released)
             pad.lost.connect(self._remove)
             pad.set_grab(self.grab)
             self.pads.append(pad)
+            self.last_used = None
+            self._refresh_labels()
             self.connectedChanged.emit()
 
     def _remove(self, pad):
         if pad in self.pads:
             self.pads.remove(pad)
+            if self.last_used is pad:
+                self.last_used = None
+            self._refresh_labels()
             pad.deleteLater()
             self.connectedChanged.emit()
 
@@ -271,11 +298,29 @@ class PadHub(QObject):
         return merged
 
     def stick_direction(self):
-        directions = [pad.stick_direction() for pad in self.pads]
-        return next((direction for direction in directions if direction), None)
+        directions = [(pad, pad.stick_direction()) for pad in self.pads]
+        pad, direction = next((found for found in directions if found[1]), (None, None))
+        if pad:
+            self._use(pad)
+        return direction
+
+    def _pressed(self, pad, name):
+        self._use(pad)
+        self.pressed.emit(name)
+
+    def _use(self, pad):
+        self.last_used = pad
+        self._refresh_labels()
+
+    def _refresh_labels(self):
+        pad = self.last_used or (self.pads[-1] if self.pads else None)
+        labels = LABELS[pad.labels] if pad else self.shown_labels
+        if labels is not self.shown_labels:
+            self.shown_labels = labels
+            self.labelsChanged.emit()
 
     def labels(self):
-        return LABELS[self.pads[-1].family if self.pads else "xbox"]
+        return self.shown_labels
 
     def close(self):
         self.scanner.stop()

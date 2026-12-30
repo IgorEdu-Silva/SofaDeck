@@ -1,8 +1,15 @@
+from functools import partial
+
 import sdl2
 from PySide6.QtCore import QObject, QTimer, Signal
 
 NINTENDO = 0x057E
 SONY = 0x054C
+FAMILY_TYPES = {
+    sdl2.SDL_CONTROLLER_TYPE_PS3: "sony", sdl2.SDL_CONTROLLER_TYPE_PS4: "sony", sdl2.SDL_CONTROLLER_TYPE_PS5: "sony",
+    sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: "nintendo", sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: "nintendo",
+    sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: "nintendo", sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: "nintendo",
+}
 STICK_THRESHOLD = 0.55
 STICK_RELEASE = 0.35
 DEADZONE = 0.18
@@ -51,6 +58,11 @@ LABELS = {
              "select": "View", "start": "Menu", "guide": "Xbox"},
 }
 
+SHARE_PADS = {0x05C4, 0x09CC, 0x0BA0}
+SELECT_PADS = {0x0268}
+LABELS["ps4"] = {**LABELS["sony"], "select": "Share"}
+LABELS["ps3"] = {**LABELS["sony"], "select": "Select", "start": "Start"}
+
 EXTRA_LABELS = {"l3": "L3", "r3": "R3", "up": "↑", "down": "↓", "left": "←", "right": "→"}
 
 
@@ -67,7 +79,11 @@ class Pad(QObject):
         self.held = set()
         self.axes = dict.fromkeys(AXES, 0.0)
         self.direction = None
-        self.family = {NINTENDO: "nintendo", SONY: "sony"}.get(sdl2.SDL_GameControllerGetVendor(self.controller), "xbox")
+        vendor = sdl2.SDL_GameControllerGetVendor(self.controller)
+        product = sdl2.SDL_GameControllerGetProduct(self.controller) if vendor == SONY else None
+        kind = sdl2.SDL_GameControllerGetType(self.controller)
+        self.family = {NINTENDO: "nintendo", SONY: "sony"}.get(vendor) or FAMILY_TYPES.get(kind, "xbox")
+        self.labels = "ps4" if product in SHARE_PADS else "ps3" if product in SELECT_PADS else self.family
         south, east = ("back", "confirm") if self.family == "nintendo" else ("confirm", "back")
         self.buttons = {**BUTTONS, sdl2.SDL_CONTROLLER_BUTTON_A: south, sdl2.SDL_CONTROLLER_BUTTON_B: east}
 
@@ -115,10 +131,13 @@ class PadHub(QObject):
     pressed = Signal(str)
     released = Signal(str)
     connectedChanged = Signal()
+    labelsChanged = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.pads = []
+        self.last_used = None
+        self.shown_labels = LABELS["xbox"]
         self.reader = QTimer(self, interval=READ_INTERVAL)
         self.reader.timeout.connect(self._read)
         self.scanner = QTimer(self, interval=SCAN_INTERVAL)
@@ -141,9 +160,11 @@ class PadHub(QObject):
                 pad = Pad(index, self)
             except OSError:
                 continue
-            pad.pressed.connect(self.pressed)
+            pad.pressed.connect(partial(self._pressed, pad))
             pad.released.connect(self.released)
             self.pads.append(pad)
+            self.last_used = None
+            self._refresh_labels()
             self.connectedChanged.emit()
 
     def _read(self):
@@ -153,6 +174,9 @@ class PadHub(QObject):
                 pad.read()
             else:
                 self.pads.remove(pad)
+                if self.last_used is pad:
+                    self.last_used = None
+                self._refresh_labels()
                 pad.close()
                 pad.deleteLater()
                 self.connectedChanged.emit()
@@ -172,11 +196,29 @@ class PadHub(QObject):
         return merged
 
     def stick_direction(self):
-        directions = [pad.stick_direction() for pad in self.pads]
-        return next((direction for direction in directions if direction), None)
+        directions = [(pad, pad.stick_direction()) for pad in self.pads]
+        pad, direction = next((found for found in directions if found[1]), (None, None))
+        if pad:
+            self._use(pad)
+        return direction
+
+    def _pressed(self, pad, name):
+        self._use(pad)
+        self.pressed.emit(name)
+
+    def _use(self, pad):
+        self.last_used = pad
+        self._refresh_labels()
+
+    def _refresh_labels(self):
+        pad = self.last_used or (self.pads[-1] if self.pads else None)
+        labels = LABELS[pad.labels] if pad else self.shown_labels
+        if labels is not self.shown_labels:
+            self.shown_labels = labels
+            self.labelsChanged.emit()
 
     def labels(self):
-        return LABELS[self.pads[-1].family if self.pads else "xbox"]
+        return self.shown_labels
 
     def close(self):
         self.reader.stop()

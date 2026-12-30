@@ -3,24 +3,29 @@ import msvcrt
 import os
 import subprocess
 import threading
+from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QStandardPaths, Signal
 
 from .. import identity, registry, win32
 from ..paths import DATA_HOME
 
 WINDOW_CLASS = "sofadeck-streaming"
 PROFILES = DATA_HOME / "sofadeck" / "streaming"
-EDGE = "msedge.exe"
+EXTENSION = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)) / "Extensão do SofaDeck"
+CHOOSE_STEP = "Entre em Documentos, escolha a pasta “Extensão do SofaDeck” e clique em “Selecionar pasta”"
 PROTECTED = (
-    ("chrome.exe", "Google/Chrome/Application"), (EDGE, "Microsoft/Edge/Application"),
+    ("chrome.exe", "Google/Chrome/Application"), ("msedge.exe", "Microsoft/Edge/Application"),
     ("brave.exe", "BraveSoftware/Brave-Browser/Application"), ("vivaldi.exe", "Vivaldi/Application"),
 )
 COMMON = (*PROTECTED, ("chrome.exe", "Chromium/Application"))
 FLAGS = [
+    "--start-fullscreen",
     "--lang=pt-BR", "--accept-lang=pt-BR,pt", "--no-first-run", "--no-default-browser-check",
-    "--autoplay-policy=no-user-gesture-required", "--disable-session-crashed-bubble", "--hide-crash-restore-bubble",
+    "--autoplay-policy=no-user-gesture-required", "--disable-session-crashed-bubble", "--hide-crash-restore-bubble", "--restore-last-session",
+    "--allow-browser-signin=false", "--disable-sync",
 ]
+SOFTWARE_VIDEO = ("--disable-gpu",)
 CHUNK = 1 << 20
 STOP_LIMIT = 4
 
@@ -29,19 +34,11 @@ def find(protected):
     return next((path for name in (PROTECTED if protected else COMMON) if (path := registry.program(*name))), None)
 
 
-def is_edge(executable):
-    return executable.lower().endswith(EDGE)
-
-
-def full_screen(executable):
-    return "--start-fullscreen" if is_edge(executable) else "--kiosk"
-
-
-def open_window(executable, profile, url):
+def open_window(executable, profile, url, extra=()):
     folder = PROFILES / profile
     folder.mkdir(parents=True, exist_ok=True)
     process = subprocess.Popen(
-        [executable, f"--user-data-dir={folder}", full_screen(executable), *FLAGS, url],
+        [executable, f"--user-data-dir={folder}", *FLAGS, *extra, url],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     identity.own_windows[process.pid] = WINDOW_CLASS
     return process
@@ -50,7 +47,7 @@ def open_window(executable, profile, url):
 def stop_process(process, asked=False):
     if not process:
         return
-    if process.poll() is None and (asked or win32.close_windows(process.pid)):
+    if process.poll() is None and (asked or win32.end_session(process.pid)):
         try:
             process.wait(STOP_LIMIT)
         except subprocess.TimeoutExpired:
@@ -101,7 +98,6 @@ class ControlledBrowser(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.process = None
-        self.executable = ""
         self.writer = None
         self.pending = {}
         self.buffer = b""
@@ -113,10 +109,9 @@ class ControlledBrowser(QObject):
     def running(self):
         return self.process is not None
 
-    def start(self, executable, profile):
+    def start(self, executable, profile, chooser_folder=None, extra=()):
         folder = PROFILES / profile
         folder.mkdir(parents=True, exist_ok=True)
-        self.executable = executable
         command_reader, self.writer = os.pipe()
         reader, answer_writer = os.pipe()
         handles = [msvcrt.get_osfhandle(command_reader), msvcrt.get_osfhandle(answer_writer)]
@@ -125,10 +120,10 @@ class ControlledBrowser(QObject):
                 os.set_handle_inheritable(handle, True)
             startup = subprocess.STARTUPINFO(lpAttributeList={"handle_list": handles})
             self.process = subprocess.Popen(
-                [executable, f"--user-data-dir={folder}", full_screen(executable), *FLAGS,
+                [executable, f"--user-data-dir={folder}", *FLAGS, *extra,
                  "--enable-unsafe-extension-debugging", "--remote-debugging-pipe",
                  f"--remote-debugging-io-pipes={handles[0]},{handles[1]}", "--no-startup-window"],
-                startupinfo=startup, close_fds=True)
+                startupinfo=startup, close_fds=True, cwd=chooser_folder)
         except OSError:
             os.close(reader)
             os.close(self.writer)
@@ -174,7 +169,7 @@ class ControlledBrowser(QObject):
             if not target:
                 callback(None)
                 return
-            if is_edge(self.executable) and options.get("newWindow") and "windowState" not in options:
+            if options.get("newWindow") and "windowState" not in options:
                 self._fill_screen(target)
             self.call(
                 "Target.attachToTarget",
@@ -188,6 +183,15 @@ class ControlledBrowser(QObject):
         def found(result):
             if result:
                 self.call("Browser.setWindowBounds", windowId=result["windowId"], bounds={"windowState": "fullscreen"})
+
+        self.call("Browser.getWindowForTarget", found, targetId=target)
+
+    def refill_screen(self, target):
+        def found(result):
+            if result:
+                self.call(
+                    "Browser.setWindowBounds", lambda _: self._fill_screen(target), windowId=result["windowId"],
+                    bounds={"windowState": "normal"})
 
         self.call("Browser.getWindowForTarget", found, targetId=target)
 

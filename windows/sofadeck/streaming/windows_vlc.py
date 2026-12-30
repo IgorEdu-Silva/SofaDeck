@@ -12,7 +12,7 @@ from . import vlc
 LOCAL = "127.0.0.1"
 OPTIONS = [
     "-I", "oldrc", "--rc-quiet", "--no-one-instance", "--fullscreen", "--no-video-title-show", "--no-random", "--no-loop",
-    "--no-repeat",
+    "--no-repeat", "--image-duration=-1", *vlc.SUBTITLE_OPTIONS,
 ]
 STOP_LIMIT = 1.5
 THUMBNAIL_NOTICE = "~/.cache/sofadeck"
@@ -94,7 +94,9 @@ class WindowsVlcPlayer(vlc.VlcPlayer):
 
 class WindowsVlc(vlc.Vlc):
     player = WindowsVlcPlayer
-    notice = tuple(line for line in vlc.Vlc.notice if THUMBNAIL_NOTICE not in line)
+    notice = tuple(
+        "A lista de arquivos fica guardada neste computador, para abrir mais rápido." if THUMBNAIL_NOTICE in line else line
+        for line in vlc.Vlc.notice)
 
     @classmethod
     def executable(cls):

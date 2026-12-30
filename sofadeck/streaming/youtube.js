@@ -2,6 +2,9 @@
   const PER_ROW = 8;
   const SHELVES = { richShelfRenderer: "contents", shelfRenderer: "content", itemSectionRenderer: "contents" };
 
+  const LANGUAGE = "pt";
+  const ASKED = "sofadeck-idioma";
+
   const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
   async function ready() {
@@ -12,6 +15,17 @@
       await wait(200);
     }
     throw new Error("sem resposta");
+  }
+
+  async function speakPortuguese() {
+    if (ytcfg.get("INNERTUBE_CONTEXT").client.hl.startsWith(LANGUAGE) || sessionStorage.getItem(ASKED)) {
+      return;
+    }
+    sessionStorage.setItem(ASKED, "1");
+    const kept = (document.cookie.match(/(?:^|; )PREF=([^;]*)/)?.[1] ?? "").split("&").filter((part) => part && !part.startsWith("hl="));
+    document.cookie = `PREF=${[`hl=${LANGUAGE}`, ...kept].join("&")}; domain=.youtube.com; path=/; secure; max-age=31536000`;
+    location.reload();
+    await new Promise(() => {});
   }
 
   async function request(endpoint, body) {
@@ -127,10 +141,72 @@
     };
   }
 
+  function language(code, fallback) {
+    try {
+      const name = new Intl.DisplayNames(["pt-BR"], { type: "language" }).of(code);
+      return name[0].toUpperCase() + name.slice(1);
+    } catch {
+      return fallback;
+    }
+  }
+
+  const player = () => document.getElementById("movie_player");
+  const tracks = () => player()?.getPlayerResponse?.()?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
+
+  function options() {
+    if (!player()?.getPlayerResponse?.()) {
+      return null;
+    }
+    const current = player().isSubtitlesOn?.() ? player().getOption("captions", "track")?.vss_id ?? "" : "";
+    const subtitles = tracks().map((track) => ({
+      id: track.vssId, name: language(track.languageCode, text(track.name)) + (track.kind === "asr" ? " (automática)" : ""), chosen: track.vssId === current,
+    }));
+    const levels = (player().getAvailableQualityData?.() ?? []).filter((level) => level.isPlayable && level.quality !== "auto");
+    const wanted = globalThis.sofadeckQuality ?? player().getPreferredQuality?.() ?? "auto";
+    const qualities = levels.length ? [{ id: "auto", name: "Automática" }, ...levels.map((level) => ({ id: level.quality, name: level.qualityLabel }))] : [];
+    return {
+      subtitles: subtitles.length ? [{ id: "", name: "Desligadas", chosen: !subtitles.some((track) => track.chosen) }, ...subtitles] : [],
+      qualities: qualities.map((level) => ({ ...level, chosen: level.id === wanted })),
+    };
+  }
+
+  async function subtitle(id) {
+    const track = tracks().find((item) => item.vssId === id);
+    player().loadModule("captions");
+    if (track) {
+      for (let attempt = 0; attempt < 10 && !player().getOption("captions", "tracklist"); attempt += 1) {
+        await wait(200);
+      }
+      player().setOption("captions", "track", { languageCode: track.languageCode, kind: track.kind ?? "", name: text(track.name), vss_id: id });
+    } else {
+      player().setOption("captions", "track", {});
+    }
+  }
+
+  function quality(id) {
+    globalThis.sofadeckQuality = id;
+    player().setPlaybackQualityRange(id, id);
+  }
+
+  function signedIn() {
+    if (location.host.endsWith("google.com")) {
+      [...document.querySelectorAll('button, a, [role="button"], [role="link"]')]
+        .find((item) => /^(continue|continuar|prosseguir|ir)\b.*\byoutube$/i.test(item.innerText.replace(/\s+/g, " ").trim()))?.click();
+      return false;
+    }
+    return location.host === "www.youtube.com" && Boolean(globalThis.ytcfg?.get("LOGGED_IN"));
+  }
+
   return {
+    options, subtitle, quality, signedIn,
     read: async (title) => {
       await ready();
+      await speakPortuguese();
       return { ...answer(ytInitialData, title), signedIn: Boolean(ytcfg.get("LOGGED_IN")) };
+    },
+    highlights: async (channels, limit) => {
+      const pages = await Promise.all(channels.map((browseId) => request("browse", { browseId }).catch(() => ({}))));
+      return { rows: pages.flatMap((page) => answer(page).rows.filter((row) => row.title).slice(0, limit)) };
     },
     more: async (token) => answer(await request("search", { continuation: token })),
   };

@@ -4,7 +4,7 @@ import QtQuick.Effects
 Window {
     id: root
 
-    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": catalogue, "musica": songs })
+    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": streaming.view.television ? television : catalogue, "musica": songs })
     readonly property bool open: core.view !== "" && !core.leaving
     property string shownView: "menu"
     readonly property var area: core.area
@@ -121,7 +121,8 @@ Window {
             }
 
             Page { current: root.shownView === "menu"; Menu { id: menu; anchors.fill: parent } }
-            Page { current: root.shownView === "streaming"; Streaming { id: catalogue; anchors.fill: parent } }
+            Page { current: root.shownView === "streaming" && !streaming.view.television; Streaming { id: catalogue; anchors.fill: parent } }
+            Page { current: root.shownView === "streaming" && streaming.view.television === true; Tv { id: television } }
             Page { current: root.shownView === "musica"; Music { id: songs; anchors.fill: parent } }
             Page { current: root.shownView === "teclado"; Keyboard { id: keyboard; anchors.fill: parent } }
             Page {
@@ -170,7 +171,7 @@ Window {
     Window {
         id: player
 
-        readonly property bool wanted: core.view === "" && streaming.playing.shown === true
+        readonly property bool wanted: core.view === "" && streaming.playing.shown === true && !streaming.playing.television
 
         transientParent: null
         visible: wanted || playerBar.opacity > 0
@@ -189,6 +190,48 @@ Window {
 
             Behavior on opacity { NumberAnimation { duration: 200 } }
         }
+    }
+
+    Window {
+        id: televisionWindow
+
+        readonly property bool wanted: core.view === "" && streaming.playing.shown === true && streaming.playing.television === true
+
+        transientParent: null
+        visible: wanted || televisionPlayer.opacity > 0
+        color: "transparent"
+        flags: root.overlay | Qt.WindowTransparentForInput
+        x: root.area.x
+        y: root.area.y
+        width: root.area.width
+        height: root.area.height
+        onVisibleChanged: if (visible) raise()
+
+        TvPlayer {
+            id: televisionPlayer
+            anchors.fill: parent
+            opacity: televisionWindow.wanted ? 1 : 0
+
+            Behavior on opacity { NumberAnimation { duration: 200 } }
+        }
+    }
+
+    Window {
+        id: signInWindow
+
+        readonly property bool wanted: core.view === "" && Boolean(streaming.guide.service)
+
+        transientParent: null
+        visible: wanted
+        color: "transparent"
+        flags: root.overlay | Qt.WindowTransparentForInput
+        width: Math.min(root.area.width - 80 * Theme.unit, 1720 * Theme.unit)
+        height: 224 * Theme.unit
+        x: root.area.x + (root.area.width - width) / 2
+        y: root.area.y + root.area.height - height - 32 * Theme.unit
+        onVisibleChanged: if (visible) raise()
+
+        SignInGuide { anchors.fill: parent }
     }
 
     Window {

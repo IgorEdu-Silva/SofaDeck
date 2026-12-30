@@ -10,6 +10,7 @@ COVERS = ("sim", "nao")
 OPENINGS = ("um_de_cada", "sorteio", "desligada")
 SIZES = {"pequeno": 0.85, "normal": 1.0, "grande": 1.12}
 MODE_SHORTCUT = ["select", "start"]
+CLOSE_SHORTCUT = ["select", "r1"]
 DEFAULT_PATH = CONFIG_HOME / "sofadeck" / "preferencias.json"
 
 
@@ -23,7 +24,7 @@ class Preferences:
         self.open_at_login = self._typed(data, "abrir_ao_iniciar", bool)
         self.open_on_connect = self._typed(data, "abrir_ao_conectar_controle", bool)
         self.shortcut = [str(item) for item in self._typed(data, "atalho_do_controle", list)]
-        self.close_shortcut = [str(item) for item in self._typed(data, "botoes_para_fechar", list)]
+        self.close_shortcut = [str(item) for item in self._typed({"botoes_para_fechar": CLOSE_SHORTCUT, **data}, "botoes_para_fechar", list)]
         self.mode_shortcut = [str(item) for item in self._typed(data, "botoes_para_alternar", list)] or list(MODE_SHORTCUT)
         self.accepted = [str(item) for item in self._typed(data, "apps_aceitos", list)]
         self.pins = [

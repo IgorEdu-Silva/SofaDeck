@@ -99,6 +99,9 @@ MOUSE_BUTTONS = {
     "right": e.KEY_RIGHT,
 }
 
+FULL_SCREEN_HELD = "select"
+FULL_SCREEN_PRESSED = "west"
+
 
 class Core(QObject):
     divides_games = True
@@ -153,7 +156,7 @@ class Core(QObject):
         self.returned_app = None
         self._view = HIDDEN
         self.keyboard_return = HIDDEN
-        self._keyboard = {"title": ""}
+        self._keyboard = {"title": "", "submits": True}
         self._open_windows = []
         self._leaving = False
         self._opening = catalog.preferences.opening != "desligada"
@@ -253,6 +256,7 @@ class Core(QObject):
         pads.pressed.connect(self._pressed)
         pads.released.connect(self._released)
         pads.connectedChanged.connect(self._pads_changed)
+        pads.labelsChanged.connect(self._labels_changed)
         windows.activated.connect(self._window_activated)
         windows.listed.connect(self._windows_listed)
         windows.toggleRequested.connect(self.toggle_menu)
@@ -270,6 +274,8 @@ class Core(QObject):
         streaming.playerFailed.connect(self._warn)
         streaming.signInStarted.connect(self._sign_in_started)
         streaming.signInEnded.connect(self._sign_in_ended)
+        streaming.extensionInstalled.connect(
+            lambda: self.toast.emit(self.streaming_app.icon, "Extensão instalada", self.streaming_app.name))
         streaming.blockerFailed.connect(
             lambda: self._warn("Sem bloqueador de anúncios", "Não consegui baixar agora. Tento de novo na próxima vez"))
 
@@ -578,6 +584,7 @@ class Core(QObject):
         self.streaming.stop_player()
         self.streaming.open_service(app.service)
         self._set_view(STREAMING)
+        self.streaming.offer_extension()
 
     def _player_loading(self, item):
         self.current = None
@@ -587,7 +594,7 @@ class Core(QObject):
         self._set_view(LOADING)
 
     def _player_ready(self):
-        self.mode = PAD if self.streaming.service.controlled else MOUSE
+        self.mode = PAD if self.streaming.player.uses_pad else MOUSE
         self.playing_since = time.monotonic()
         self.usage.opened(self.streaming_app.id, self.streaming_app.name)
         self._place_streaming()
@@ -614,8 +621,9 @@ class Core(QObject):
         self.foreign_title = title
         self.mode = MOUSE
         self._set_view(HIDDEN)
-        self.toast.emit(
-            self.streaming_app.icon, f"Aperte {self._button_text(['guide'])} quando terminar", self.foreign_title)
+        if not self.streaming.guide:
+            self.toast.emit(
+                self.streaming_app.icon, f"Aperte {self._button_text(['guide'])} quando terminar", self.foreign_title)
 
     def _sign_in_ended(self):
         self.foreign_title = ""
@@ -623,7 +631,7 @@ class Core(QObject):
 
     @Slot()
     def leaveService(self):
-        self.streaming.close()
+        self.streaming.leave()
         self._set_view(MENU)
 
     @Slot()
@@ -1178,6 +1186,10 @@ class Core(QObject):
         self.viewChanged.emit()
         self._sync()
 
+    def _labels_changed(self):
+        self.stateChanged.emit()
+        self.settingsChanged.emit()
+
     def _pads_changed(self):
         self._stop_repeat()
         self.output.release_all()
@@ -1204,7 +1216,14 @@ class Core(QObject):
                 self.toggle_mode()
             self.toggle_armed = False
             return
+        if name == FULL_SCREEN_PRESSED and FULL_SCREEN_HELD in self.pads.held() and self._site_on_screen():
+            self.output.tap(e.KEY_F11)
+            return
         self._route(name)
+
+    def _site_on_screen(self):
+        playing = self.streaming.player and not self.streaming.service.local
+        return not self._view and bool(self.streaming_window) and bool(self.streaming.signing_in or playing)
 
     def _watch_close(self, name):
         wanted = set(self.catalog.preferences.close_shortcut)
@@ -1318,12 +1337,12 @@ class Core(QObject):
             if name in MOUSE_BUTTONS:
                 self.output.key(MOUSE_BUTTONS[name], True)
             elif name == "north":
-                self._open_keyboard("mouse", "Digitar no programa")
+                self._open_keyboard("mouse", "Digitar no programa", not self.streaming.signing_in)
         elif owner == "player":
             self._player_button(name)
 
     def _player_button(self, name):
-        if name == "back":
+        if name == "back" and not self.streaming.player.handles_back:
             self.streaming.stop_player()
         else:
             self.streaming.player.press(name)
@@ -1397,10 +1416,10 @@ class Core(QObject):
         if direction:
             self._route(direction)
 
-    def _open_keyboard(self, target, title):
+    def _open_keyboard(self, target, title, submits=True):
         self.keyboard_target = target
         self.keyboard_return = self._view
-        self._keyboard = {"title": title}
+        self._keyboard = {"title": title, "submits": submits}
         self._set_view(KEYBOARD)
 
     @Slot(str, bool)
@@ -1426,8 +1445,10 @@ class Core(QObject):
             self._continue_account()
             return
         self._set_view(HIDDEN)
-        if text and not self.output.paste(text, submit):
+        if text and not self.output.paste(text, submit and self._keyboard["submits"]):
             self._warn("Não foi possível colar o texto")
+        elif text:
+            self.streaming.text_inserted()
 
     @Slot()
     def cancelKeyboard(self):

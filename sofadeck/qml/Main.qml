@@ -5,7 +5,7 @@ import org.kde.layershell as LayerShell
 Window {
     id: root
 
-    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": catalogue, "musica": songs })
+    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": streaming.view.television ? television : catalogue, "musica": songs })
     readonly property bool open: core.view !== "" && !core.leaving
     property string shownView: "menu"
     property bool moving: false
@@ -132,7 +132,8 @@ Window {
             }
 
             Page { current: root.shownView === "menu"; Menu { id: menu; anchors.fill: parent } }
-            Page { current: root.shownView === "streaming"; Streaming { id: catalogue; anchors.fill: parent } }
+            Page { current: root.shownView === "streaming" && !streaming.view.television; Streaming { id: catalogue; anchors.fill: parent } }
+            Page { current: root.shownView === "streaming" && streaming.view.television === true; Tv { id: television } }
             Page { current: root.shownView === "musica"; Music { id: songs; anchors.fill: parent } }
             Page { current: root.shownView === "teclado"; Keyboard { id: keyboard; anchors.fill: parent } }
             Page {
@@ -187,7 +188,7 @@ Window {
     Window {
         id: player
 
-        readonly property bool wanted: core.view === "" && streaming.playing.shown === true
+        readonly property bool wanted: core.view === "" && streaming.playing.shown === true && !streaming.playing.television
 
         transientParent: null
         visible: !root.moving && (wanted || playerBar.opacity > 0)
@@ -212,6 +213,60 @@ Window {
 
             Behavior on opacity { NumberAnimation { duration: 200 } }
         }
+    }
+
+    Window {
+        id: televisionWindow
+
+        readonly property bool wanted: core.view === "" && streaming.playing.shown === true && streaming.playing.television === true
+
+        transientParent: null
+        visible: !root.moving && (wanted || televisionPlayer.opacity > 0)
+        color: "transparent"
+        flags: Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+        width: Screen.width
+        height: Screen.height
+
+        LayerShell.Window.scope: "sofadeck-video"
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom
+            | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        LayerShell.Window.exclusionZone: -1
+        LayerShell.Window.screen: core.screen
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.activateOnShow: false
+
+        TvPlayer {
+            id: televisionPlayer
+            anchors.fill: parent
+            opacity: televisionWindow.wanted ? 1 : 0
+
+            Behavior on opacity { NumberAnimation { duration: 200 } }
+        }
+    }
+
+    Window {
+        id: signInWindow
+
+        readonly property bool wanted: core.view === "" && Boolean(streaming.guide.service)
+
+        transientParent: null
+        visible: !root.moving && wanted
+        color: "transparent"
+        flags: Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+        width: Math.min(root.width - 80 * Theme.unit, 1720 * Theme.unit)
+        height: 224 * Theme.unit
+
+        LayerShell.Window.scope: "sofadeck-aviso"
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.anchors: LayerShell.Window.AnchorBottom
+        LayerShell.Window.margins.bottom: 32 * Theme.unit
+        LayerShell.Window.exclusionZone: -1
+        LayerShell.Window.screen: core.screen
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.activateOnShow: false
+
+        SignInGuide { anchors.fill: parent }
     }
 
     Window {

@@ -9,28 +9,43 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QStandardPaths, QStorageInfo, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QLocalSocket
 
+from .. import search
 from ..paths import RUNTIME
-from . import browser, videos
-from .player import BAR_TIME, POLL, READY_LIMIT, Player
+from . import browser, library, posters, videos
+from .player import BAR_TIME, POLL, READY_LIMIT, SUBTITLES, Player, TelevisionControls
 from .service import FOLDER, Service, result
 
 PROGRAM = "vlc"
-ROW = 10
+ROW = 60
 SEEK_STEP = 10
 MOUNTS = ("/run/media/", "/media/", "/mnt/")
 PLACES = {
     "videos": QStandardPaths.StandardLocation.MoviesLocation,
-    "imagens": QStandardPaths.StandardLocation.PicturesLocation,
     "downloads": QStandardPaths.StandardLocation.DownloadLocation,
+    "imagens": QStandardPaths.StandardLocation.PicturesLocation,
+    "musicas": QStandardPaths.StandardLocation.MusicLocation,
     "pessoal": QStandardPaths.StandardLocation.HomeLocation,
 }
+KINDS = {"imagens": videos.IMAGE, "audios": videos.AUDIO}
+KIND_TITLES = {videos.VIDEO: "Vídeos", videos.IMAGE: "Imagens", videos.AUDIO: "Áudios"}
+MOVIE_FOLDERS = {"filme", "filmes", "movie", "movies", "cinema"}
+MEDIA_FOLDERS = MOVIE_FOLDERS | {
+    "video", "videos", "serie", "series", "anime", "animes", "desenhos", "shows", "imagem", "imagens", "foto", "fotos", "pictures", "photos",
+    "musica", "musicas", "music", "audio", "audios", "download", "downloads",
+}
+SUBTITLE_FOLDERS = ("Legendas", "legendas", "Legenda", "legenda", "Subtitles", "subtitles", "Subs", "subs")
+SUBTITLE_OPTIONS = [
+    "--sub-autodetect-file", "--sub-autodetect-fuzzy=3", "--sub-autodetect-path=" + ", ".join(f"./{name}" for name in SUBTITLE_FOLDERS),
+    "--sub-language=pt-BR,pob,por,pt",
+]
 OPTIONS = [
     "-I", "oldrc", "--rc-fake-tty", "--no-one-instance", "--fullscreen", "--no-video-title-show", "--no-random", "--no-loop",
-    "--no-repeat",
+    "--no-repeat", "--image-duration=-1", *SUBTITLE_OPTIONS,
 ]
 INPUT = re.compile(r"new input: (.+) \)$")
 STATE = re.compile(r"\( (play|pause|stop) state: (\d+) \)")
 TRACK = re.compile(r"^\| (-?\d+) - (.*?)( \*)?$")
+PLAIN_TRACK = re.compile(r"^\S+ \d+ - \[(.+)\]$")
 PLAYING = "3"
 ENDED = "4"
 EMPTY = "5"
@@ -70,24 +85,28 @@ class Task(QObject):
         self.reply(found)
 
 
-def video_item(path):
+def media_item(path):
     file = Path(path)
+    kind = videos.kind_of(path)
     try:
         date = datetime.fromtimestamp(file.stat().st_mtime).strftime("%d/%m/%Y")
     except (OSError, ValueError, OverflowError):
         date = ""
     return {
         "id": path, "title": file.stem, "detail": " · ".join(part for part in (file.parent.name, date) if part),
-        "label": file.stem, "picture": videos.picture(path), "hero": "",
+        "picture": videos.picture(path), "hero": QUrl.fromLocalFile(path).toString() if kind == videos.IMAGE else "",
+        "icon": "music" if kind == videos.AUDIO else "", "progress": 0,
     }
+
+
+def track_name(name):
+    plain = PLAIN_TRACK.match(name)
+    return plain.group(1) if plain else name
 
 
 def folder_item(path, name="", detail=""):
     title = name or Path(path).name or path
-    return {
-        "id": path, "title": title, "detail": detail, "label": title, "picture": "", "hero": "", "icon": "folder",
-        "folder": True,
-    }
+    return {"id": path, "title": title, "detail": detail or path, "picture": "", "hero": "", "icon": "folder", "folder": True}
 
 
 def rows(title, items):
@@ -96,30 +115,115 @@ def rows(title, items):
     ]
 
 
-def listing(folders, files, empty):
-    found = rows("Pastas", folders) + rows("Vídeos", files)
+def listing(found, empty):
     return result(found, state="pronto" if found else "vazio", message="" if found else empty)
+
+
+def by_kind(files):
+    return [
+        row for kind, title in KIND_TITLES.items()
+        for row in rows(title, [media_item(path) for path in files if videos.kind_of(path) == kind])
+    ]
+
+
+def by_folder(files):
+    folders = {}
+    for path in files:
+        folders.setdefault(str(Path(path).parent), []).append(media_item(path))
+    return [row for folder, items in folders.items() for row in rows(Path(folder).name or folder, items)]
 
 
 def folder_page(folder):
     return listing(
-        [folder_item(path) for path in videos.folders_in(folder)], [video_item(path) for path in videos.videos_in(folder)],
-        "Nenhum vídeo encontrado nesta pasta.")
+        by_kind(videos.files_in(folder)) + rows("Pastas", [folder_item(path) for path in videos.folders_in(folder)]),
+        "Nenhum vídeo, imagem ou áudio encontrado nesta pasta.")
 
 
-def disks_page():
+def places():
+    home = place("pessoal")
+    found = dict.fromkeys(place(key) for key in PLACES if key != "pessoal")
+    return [path for path in found if path and Path(path) != Path(home) and Path(path).is_dir()]
+
+
+def media_folders(disk):
+    return [entry.path for entry in videos.entries(disk) if videos.is_folder(entry, True) and search.plain(entry.name) in MEDIA_FOLDERS]
+
+
+def movie_item(movie):
+    picture = posters.address(posters.MOVIE, movie["title"], movie["year"], movie["path"])
+    return {**media_item(movie["path"]), "title": movie["title"], "detail": str(movie["year"] or ""), "picture": picture}
+
+
+def season_files(folder):
+    return videos.files_in(folder, (videos.VIDEO,))
+
+
+def series_item(series):
+    files = [path for folder in series["folders"] for path in season_files(folder)]
+    detail = f"{len(files)} episódios"
+    if len(series["folders"]) > 1:
+        detail = f"{len(series['folders'])} temporadas · {detail}"
+    picture = posters.address(posters.SERIES, series["title"], series["year"], files[0]) if files else ""
+    return {**folder_item(series["folders"][0], series["title"], detail), "picture": picture, "seasons": series["folders"]}
+
+
+def series_page(folders):
+    ordered = sorted(folders, key=lambda path: videos.natural(Path(path).name))
     return listing(
-        [folder_item(path, name, path) for name, path in disks()], [],
-        "Nenhum pendrive ou disco externo encontrado. Conecte e use Opções para atualizar a lista.")
+        [row for folder in ordered for row in rows(Path(folder).name, [media_item(path) for path in season_files(folder)])],
+        "Nenhum episódio encontrado nesta pasta.")
 
 
-class VlcPlayer(Player):
+def find_videos(roots):
+    shared = [folder for root in roots for folder in media_folders(root)]
+    found = dict.fromkeys(videos.collect([*places(), *shared], videos.VIDEO))
+    direct = [
+        path for root in roots for entry in videos.entries(root)
+        if videos.is_folder(entry, True) and entry.path not in shared for path in season_files(entry.path)]
+    movies, series, others = library.separate([*found, *direct], [*places(), *roots, *shared, place("pessoal")])
+    loose = [path for path in others if path in found] + [path for root in roots for path in season_files(root)]
+    return movies, series, loose
+
+
+def find_files(kind, roots):
+    found = videos.collect([*places(), *(folder for root in roots for folder in media_folders(root))], kind)
+    return found + [path for root in roots for path in videos.files_in(root, (kind,))]
+
+
+def folder_rows():
+    folders = [folder_item(path) for path in places()] + [folder_item(place("pessoal"), "Pasta pessoal")]
+    return rows("Pastas", folders + [folder_item(path, name, path) for name, path in disks()])
+
+
+def section_page(section):
+    roots = [path for _, path in disks()]
+    if section in ("filmes", "series"):
+        movies, series, _ = find_videos(roots)
+        if section == "filmes":
+            return listing(rows("Filmes", [movie_item(each) for each in movies]), "Nenhuma pasta com um filme foi encontrada.")
+        return listing(rows("Séries", [series_item(each) for each in series]), "Nenhuma pasta com episódios em sequência foi encontrada.")
+    if section == "inicio":
+        movies, series, loose = find_videos(roots)
+        found = rows("Filmes", [movie_item(each) for each in movies]) + rows("Séries", [series_item(each) for each in series])
+        for title, files in (("Vídeos", loose), ("Imagens", find_files(videos.IMAGE, roots)), ("Áudios", find_files(videos.AUDIO, roots))):
+            found += rows(title, [media_item(path) for path in files])
+        return listing(found + folder_rows(), "")
+    if section == "videos":
+        return listing(by_folder(videos.collect([place("videos")], videos.VIDEO)) + folder_rows(), "")
+    return listing(by_folder(find_files(KINDS[section], roots)) + folder_rows(), "")
+
+
+class VlcPlayer(TelevisionControls, Player):
     window_class = PROGRAM
     keeps_place = True
 
     def __init__(self, hub, service, item, url):
         super().__init__(hub, service, item, url)
-        self.files = videos.videos_in(Path(url).parent) or [url]
+        self.kind = videos.kind_of(url)
+        self.always_shown = self.kind == videos.AUDIO
+        self.seeks = self.has_subtitles = self.kind != videos.IMAGE
+        self._prepare_controls()
+        self.files = videos.files_in(Path(url).parent, (self.kind,)) or [url]
         self.position = self.files.index(url) if url in self.files else 0
         self.process = None
         self.window_open = False
@@ -129,8 +233,7 @@ class VlcPlayer(Player):
         self.paused = False
         self.time = 0
         self.duration = 0
-        self.tracks = []
-        self.reading_tracks = False
+        self.reading_tracks = None
         self.numbers = []
         self.pending = b""
         self.started = 0.0
@@ -155,7 +258,7 @@ class VlcPlayer(Player):
         self.poll.start()
 
     def _give_up(self):
-        self.failed.emit("O VLC não conseguiu abrir este vídeo")
+        self.failed.emit("O VLC não conseguiu abrir este arquivo")
         self.closed.emit()
 
     def owns(self, window):
@@ -174,7 +277,7 @@ class VlcPlayer(Player):
     def _go(self, position):
         self.position = position
         self.time = self.duration = 0
-        self.tracks = []
+        self.subtitles = []
         self.loaded = self.playing = self.paused = False
         self.empty_checks = 0
         self._send("clear", "add " + bytes(QUrl.fromLocalFile(self.files[position]).toEncoded().data()).decode())
@@ -198,7 +301,7 @@ class VlcPlayer(Player):
             self.socket.connectToServer(str(self.address))
         self._send("get_time", "get_length", "strack", "status")
         if not self.is_ready:
-            if self.playing and self.window_open:
+            if self.playing and (self.window_open or self.kind == videos.AUDIO):
                 self.is_ready = True
                 self.show_bar()
                 self.ready.emit()
@@ -220,18 +323,23 @@ class VlcPlayer(Player):
                 self.time, self.duration = self.numbers
             self.numbers = []
         elif line == "+----[ Subtitle Track ]":
-            self.reading_tracks = True
-            self.tracks = []
+            self.reading_tracks = []
         elif line == "+----[ end of Subtitle Track ]":
-            self.reading_tracks = False
-        elif self.reading_tracks and (match := TRACK.match(line)):
-            self.tracks.append((int(match.group(1)), bool(match.group(3))))
+            self._understand_tracks(self.reading_tracks or [])
+            self.reading_tracks = None
+        elif self.reading_tracks is not None and (match := TRACK.match(line)):
+            number = int(match.group(1))
+            self.reading_tracks.append({"id": number, "name": track_name(match.group(2)) if number >= 0 else "Desligadas", "chosen": bool(match.group(3))})
         elif match := INPUT.search(line):
             self.loaded = QUrl(match.group(1)).toLocalFile() == self.files[self.position]
             if self.loaded:
                 self.empty_checks = 0
         elif match := STATE.search(line):
             self._change_state(*match.groups())
+
+    def _understand_tracks(self, tracks):
+        if not self.panel:
+            self.subtitles = tracks if len(tracks) > 1 else []
 
     def _change_state(self, kind, number):
         if kind == "stop" and number == EMPTY:
@@ -247,25 +355,47 @@ class VlcPlayer(Player):
     def show_bar(self):
         self.shown_until = time.monotonic() + BAR_TIME
 
-    def press(self, name):
-        self.show_bar()
-        if name == "confirm":
+    def _is_paused(self):
+        return self.paused
+
+    def _toggle(self):
+        if self.kind != videos.IMAGE:
             self._send("pause")
-        elif name in ("left", "right") and self.duration:
-            step = SEEK_STEP if name == "right" else -SEEK_STEP
-            self.time = max(0, min(self.time + step, self.duration - 1))
+
+    def _seek(self, forward):
+        if self.kind == videos.IMAGE:
+            self._change_file(forward)
+        elif self.duration:
+            self.time = max(0, min(self.time + (SEEK_STEP if forward else -SEEK_STEP), self.duration - 1))
             self._send(f"seek {self.time}")
-        elif name == "up":
-            self._send("volup 1")
-        elif name == "down":
-            self._send("voldown 1")
-        elif name == "l1" and self.position > 0:
-            self._go(self.position - 1)
-        elif name == "r1" and self.position < len(self.files) - 1:
-            self._go(self.position + 1)
-        elif name == "north" and self.tracks:
-            current = next((index for index, (_, active) in enumerate(self.tracks) if active), 0)
-            self._send(f"strack {self.tracks[(current + 1) % len(self.tracks)][0]}")
+
+    def _change_file(self, forward):
+        position = self.position + (1 if forward else -1)
+        if 0 <= position < len(self.files):
+            self._go(position)
+
+    def _choose(self, kind, identifier):
+        if kind == SUBTITLES:
+            self._send(f"strack {identifier}")
+
+    def _press_hidden(self, name):
+        if name not in ("up", "down"):
+            return False
+        self._send("volup 1" if name == "up" else "voldown 1")
+        return True
+
+    def press(self, name):
+        was_shown = self.is_shown
+        if name == "back":
+            self._back(was_shown)
+            return
+        self.show_bar()
+        if name in ("l1", "r1") and not self.panel:
+            self._change_file(name == "r1")
+        elif self.kind == videos.IMAGE and not self.panel and name in ("left", "right"):
+            self._change_file(name == "right")
+        else:
+            self._press_controls(name, was_shown)
         self.changed.emit()
 
     def pause(self):
@@ -278,10 +408,11 @@ class VlcPlayer(Player):
         return Path(self.files[self.position]).stem
 
     def view(self):
+        path = self.files[self.position]
         return {
-            **super().view(), "shown": self.is_ready and (time.monotonic() < self.shown_until or self.paused),
-            "time": self.time, "duration": self.duration, "paused": self.paused, "subtitles": len(self.tracks) > 1,
-            "files": len(self.files), "local": True,
+            **super().view(), **self._controls_view(), "detail": Path(path).parent.name,
+            "time": self.time, "duration": self.duration, "paused": self.paused, "files": len(self.files), "local": True,
+            "kind": self.kind, "picture": videos.picture(path) if self.kind == videos.AUDIO else "",
         }
 
     def stop(self):
@@ -298,19 +429,24 @@ class Vlc(Service):
     icon = str(FOLDER / "icones/vlc.svg")
     player = VlcPlayer
     local = True
+    television = True
+    tint = "#f58220"
+    fresh_for = 0
     missing = "Para utilizar este aplicativo, é necessário ter o VLC instalado no computador."
     notice = (
-        "Usa o programa VLC que está instalado no computador para tocar os vídeos.",
-        "Precisa da sua permissão para procurar vídeos nas suas pastas (Vídeos, Imagens, Downloads e pasta pessoal) e nos pendrives e discos conectados.",
-        "As pastas só são lidas: nenhum arquivo é alterado e nada é enviado para a internet.",
-        "As miniaturas dos vídeos ficam guardadas em ~/.cache/sofadeck.",
+        "Usa o programa VLC que está instalado no computador para tocar vídeos e músicas e mostrar imagens.",
+        "Precisa da sua permissão para procurar vídeos, imagens e áudios nas suas pastas (Vídeos, Downloads, Imagens, Músicas e pasta pessoal) e nos pendrives e discos conectados.",
+        "As pastas só são lidas: nenhum arquivo é alterado ou enviado para a internet.",
+        "Para mostrar a capa dos filmes e das séries, o nome da pasta de cada um é pesquisado no catálogo Cinemeta, pela internet.",
+        "As miniaturas e a lista de arquivos ficam guardadas em ~/.cache/sofadeck.",
     )
     sections = [
+        {"key": "inicio", "name": "Início"},
+        {"key": "filmes", "name": "Filmes"},
+        {"key": "series", "name": "Séries"},
         {"key": "videos", "name": "Vídeos"},
         {"key": "imagens", "name": "Imagens"},
-        {"key": "downloads", "name": "Downloads"},
-        {"key": "discos", "name": "Pendrives e discos"},
-        {"key": "pessoal", "name": "Pasta pessoal"},
+        {"key": "audios", "name": "Áudios"},
     ]
 
     @classmethod
@@ -318,18 +454,19 @@ class Vlc(Service):
         return shutil.which(PROGRAM)
 
     def load(self, section, reply):
-        Task(disks_page if section == "discos" else lambda: folder_page(place(section)), reply, self.hub)
+        Task(lambda: section_page(section), reply, self.hub)
 
     def search(self, text, reply):
         def work():
             folders = [place(key) for key in PLACES] + [path for _, path in disks()]
-            found = videos.search_videos(text, folders)
-            return listing([], [video_item(path) for path in found], "Nenhum vídeo encontrado.")
+            return listing(by_kind(videos.search_files(text, folders)), "Nada encontrado.")
 
         Task(work, reply, self.hub)
 
     def open(self, item, reply):
-        if item.get("folder"):
+        if item.get("seasons"):
+            Task(lambda: {**series_page(item["seasons"]), "title": item["title"]}, reply, self.hub)
+        elif item.get("folder"):
             Task(lambda: {**folder_page(item["id"]), "title": item["title"]}, reply, self.hub)
         else:
             self.hub.play(item, item["id"])

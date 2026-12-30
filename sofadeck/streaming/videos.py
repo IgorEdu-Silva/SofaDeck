@@ -9,16 +9,20 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtQuick import QQuickImageProvider
 
 from .. import search
 from ..paths import CACHE_HOME
 
-EXTENSIONS = {
+VIDEO, IMAGE, AUDIO = KINDS = ("video", "imagem", "audio")
+VIDEOS = {
     ".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".wmv", ".flv", ".mpg", ".mpeg", ".mts", ".m2ts", ".ts", ".3gp",
     ".ogv", ".vob", ".divx",
 }
+IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+AUDIOS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".wma", ".aiff", ".ape", ".alac"}
+EXTENSIONS = {**dict.fromkeys(VIDEOS, VIDEO), **dict.fromkeys(IMAGES, IMAGE), **dict.fromkeys(AUDIOS, AUDIO)}
 STREAM_MINIMUM = 1 << 20
 THUMBNAILS = CACHE_HOME / "sofadeck" / "videos"
 THUMBNAIL_WIDTH = 480
@@ -49,9 +53,13 @@ def natural(name):
     return [(0, int(part), "") if part.isdecimal() else (1, 0, part) for part in re.split(r"(\d+)", search.plain(name)) if part]
 
 
-def is_video(entry):
+def kind_of(path):
+    return EXTENSIONS.get(os.path.splitext(path)[1].lower(), "")
+
+
+def is_media(entry, kinds):
     suffix = os.path.splitext(entry.name)[1].lower()
-    if entry.name.startswith(".") or suffix not in EXTENSIONS:
+    if entry.name.startswith(".") or kind_of(entry.name) not in kinds:
         return False
     try:
         return entry.is_file() and (suffix != ".ts" or entry.stat().st_size >= STREAM_MINIMUM)
@@ -74,38 +82,47 @@ def is_folder(entry, follow):
         return False
 
 
-def walk(folder, budget):
+def walk(folder, budget, kinds):
     waiting = deque([folder])
     while waiting:
         for entry in entries(waiting.popleft()):
             if not budget.spend():
                 return
-            if is_video(entry):
+            if is_media(entry, kinds):
                 yield entry
             elif is_folder(entry, False):
                 waiting.append(entry.path)
 
 
-def may_have_videos(folder, limit):
+def may_have_media(folder, limit):
     budget = Budget(FOLDER_ENTRIES, max(0, min(FOLDER_SECONDS, limit - time.monotonic())))
-    return next(walk(folder, budget), None) is not None or budget.spent
+    return next(walk(folder, budget, KINDS), None) is not None or budget.spent
 
 
-def videos_in(folder):
-    return sorted((entry.path for entry in entries(folder) if is_video(entry)), key=lambda path: natural(Path(path).name))
+def files_in(folder, kinds=KINDS):
+    return sorted((entry.path for entry in entries(folder) if is_media(entry, kinds)), key=lambda path: natural(Path(path).name))
 
 
 def folders_in(folder):
     limit = time.monotonic() + LIST_SECONDS
-    found = [entry.path for entry in entries(folder) if is_folder(entry, True) and may_have_videos(entry.path, limit)]
+    found = [entry.path for entry in entries(folder) if is_folder(entry, True) and may_have_media(entry.path, limit)]
     return sorted(found, key=lambda path: natural(Path(path).name))
 
 
-def search_videos(text, folders):
+def collect(folders, kind):
     budget = Budget(SEARCH_ENTRIES, SEARCH_SECONDS)
     found = {}
     for folder in folders:
-        for entry in walk(folder, budget):
+        for entry in walk(folder, budget, (kind,)):
+            found.setdefault(os.path.realpath(entry.path), entry.path)
+    return sorted(found.values(), key=lambda path: (natural(str(Path(path).parent)), natural(Path(path).name)))
+
+
+def search_files(text, folders):
+    budget = Budget(SEARCH_ENTRIES, SEARCH_SECONDS)
+    found = {}
+    for folder in folders:
+        for entry in walk(folder, budget, KINDS):
             if search.matches(text, Path(entry.name).stem):
                 found.setdefault(os.path.realpath(entry.path), entry.path)
             if len(found) >= SEARCH_RESULTS:
@@ -118,6 +135,9 @@ def picture(path):
 
 
 def thumbnail_command(path, target):
+    if kind_of(path) == AUDIO:
+        program = shutil.which("ffmpeg")
+        return program and [program, "-nostdin", "-y", "-loglevel", "error", "-i", path, "-an", "-frames:v", "1", target]
     if program := shutil.which("ffmpegthumbnailer"):
         return [program, "-i", path, "-o", target, "-s", str(THUMBNAIL_WIDTH), "-c", "jpeg", "-q", "8"]
     if program := shutil.which("ffmpeg"):
@@ -152,13 +172,25 @@ def thumbnail(path):
     return target
 
 
+def smaller_image(path, requested):
+    reader = QImageReader(path)
+    reader.setAutoTransform(True)
+    size = reader.size()
+    if 0 < requested.width() < size.width():
+        reader.setScaledSize(size.scaled(requested.width(), size.height(), Qt.AspectRatioMode.KeepAspectRatio))
+    return reader.read()
+
+
 class ThumbnailProvider(QQuickImageProvider):
     def __init__(self):
         super().__init__(
             QQuickImageProvider.ImageType.Image, QQuickImageProvider.Flag.ForceAsynchronousImageLoading)
 
     def requestImage(self, name, size, requested):
-        found = thumbnail(unquote(name))
+        path = unquote(name)
+        if kind_of(path) == IMAGE:
+            return smaller_image(path, requested)
+        found = thumbnail(path)
         image = QImage(str(found)) if found else QImage()
         if 0 < requested.width() < image.width():
             image = image.scaledToWidth(requested.width(), Qt.TransformationMode.SmoothTransformation)

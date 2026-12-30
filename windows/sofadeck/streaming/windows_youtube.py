@@ -1,8 +1,12 @@
+import re
+
 from .youtube import YouTube
+
+CUSTOM = re.compile(r"_custom_\d+(?=\.)")
 
 
 def plain_picture(item):
-    return {**item, "picture": item["picture"].partition("?")[0]}
+    return {**item, "picture": CUSTOM.sub("", item["picture"].partition("?")[0])}
 
 
 class WindowsYouTube(YouTube):

@@ -121,8 +121,9 @@ Item {
         id: hints
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
         spacing: 26 * Theme.unit
-        items: [[core.labels.start, "Enviar"], [core.labels.select, "Só inserir"], [core.labels.west, "Apagar"],
+        items: (core.keyboard.submits ? [[core.labels.start, "Enviar"], [core.labels.select, "Só inserir"]] : [[core.labels.start, "Inserir"]]).concat([
+                [core.labels.west, "Apagar"],
                 [core.labels.north, "Espaço"], [core.labels.l1, "Maiúscula"], [core.labels.r1, "Símbolos"],
-                [core.labels.back, "Cancelar"]]
+                [core.labels.back, "Cancelar"]])
     }
 }

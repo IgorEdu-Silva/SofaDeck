@@ -22,6 +22,8 @@ from .preferences import Preferences
 from .sounds import Sounds
 from .spotify.hub import MusicHub
 from .streaming.hub import StreamingHub
+from .streaming.images import ImageNetwork
+from .streaming.posters import PosterProvider
 from .streaming.videos import ThumbnailProvider
 from .usage import Usage
 from .virtual_input import VirtualInput
@@ -61,8 +63,11 @@ def main():
     colors = IconColors()
 
     engine = QQmlApplicationEngine()
+    image_network = ImageNetwork()
+    engine.setNetworkAccessManagerFactory(image_network)
     engine.addImageProvider("icone", IconProvider())
     engine.addImageProvider("video", ThumbnailProvider())
+    engine.addImageProvider("filme", PosterProvider(ThumbnailProvider()))
     engine.rootContext().setContextProperty("core", core)
     engine.rootContext().setContextProperty("streaming", streaming)
     engine.rootContext().setContextProperty("music", music)

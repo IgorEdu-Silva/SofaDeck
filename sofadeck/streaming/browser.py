@@ -2,21 +2,29 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QSocketNotifier, Signal
 
-from ..paths import DATA_HOME
+from ..paths import CACHE_HOME, DATA_HOME
 
 WINDOW_CLASS = "sofadeck-streaming"
 PROFILES = DATA_HOME / "sofadeck" / "streaming"
+EXTENSION = DATA_HOME / "sofadeck" / "extensao"
+CHOOSE_STEP = "A pasta certa já aparece aberta: clique em “Abrir” (ou “Open”)"
+SCHEMAS = Path("/usr/share/glib-2.0/schemas")
+CHOOSER_SCHEMAS = CACHE_HOME / "sofadeck" / "escolha-de-pasta"
+CHOOSERS = ("org.gtk.Settings.FileChooser", "org.gtk.gtk4.Settings.FileChooser")
 PROTECTED = (
     "google-chrome-stable", "google-chrome", "brave", "brave-browser", "microsoft-edge-stable", "vivaldi-stable",
 )
 COMMON = (*PROTECTED, "chromium")
 FLAGS = [
-    "--ozone-platform=wayland", "--lang=pt-BR", "--accept-lang=pt-BR,pt", "--no-first-run", "--no-default-browser-check", "--kiosk", f"--class={WINDOW_CLASS}",
-    "--autoplay-policy=no-user-gesture-required", "--disable-session-crashed-bubble", "--hide-crash-restore-bubble",
+    "--ozone-platform=wayland", "--lang=pt-BR", "--accept-lang=pt-BR,pt", "--no-first-run", "--no-default-browser-check", "--start-fullscreen", f"--class={WINDOW_CLASS}",
+    "--autoplay-policy=no-user-gesture-required", "--disable-session-crashed-bubble", "--hide-crash-restore-bubble", "--restore-last-session",
+    "--allow-browser-signin=false", "--disable-sync",
 ]
+SOFTWARE_VIDEO = ("--disable-gpu",)
 CHUNK = 1 << 20
 STOP_LIMIT = 4
 
@@ -29,16 +37,37 @@ def environment():
     return {name: value for name, value in os.environ.items() if name != "CHROME_DESKTOP"}
 
 
-def open_window(executable, profile, url):
+def chooser_environment():
+    found = [name for name in CHOOSERS if (SCHEMAS / f"{name}.gschema.xml").is_file()]
+    try:
+        CHOOSER_SCHEMAS.mkdir(parents=True, exist_ok=True)
+        for name in found:
+            shutil.copyfile(SCHEMAS / f"{name}.gschema.xml", CHOOSER_SCHEMAS / f"{name}.gschema.xml")
+        choices = "".join(f"[{name}]\nstartup-mode='cwd'\n" for name in found)
+        (CHOOSER_SCHEMAS / "99_sofadeck.gschema.override").write_text(choices)
+        subprocess.run(
+            ["glib-compile-schemas", str(CHOOSER_SCHEMAS)], check=True, timeout=5,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return {"GSETTINGS_SCHEMA_DIR": str(CHOOSER_SCHEMAS)}
+
+
+def open_window(executable, profile, url, extra=()):
     folder = PROFILES / profile
     folder.mkdir(parents=True, exist_ok=True)
     return subprocess.Popen(
-        [executable, f"--user-data-dir={folder}", *FLAGS, url], env=environment(), start_new_session=True,
+        [executable, f"--user-data-dir={folder}", *FLAGS, *extra, url], env=environment(), start_new_session=True,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
 
 
-def stop_process(process):
+def stop_process(process, asked=False):
+    if process and process.poll() is None and asked:
+        try:
+            process.wait(STOP_LIMIT)
+        except subprocess.TimeoutExpired:
+            pass
     if process and process.poll() is None:
         process.terminate()
         try:
@@ -97,7 +126,7 @@ class ControlledBrowser(QObject):
     def running(self):
         return self.process is not None
 
-    def start(self, executable, profile):
+    def start(self, executable, profile, chooser_folder=None, extra=()):
         folder = PROFILES / profile
         folder.mkdir(parents=True, exist_ok=True)
         command_reader, self.writer = os.pipe()
@@ -106,8 +135,8 @@ class ControlledBrowser(QObject):
         try:
             self.process = subprocess.Popen(
                 ["bash", "-c", launcher, "sofadeck", str(command_reader), str(answer_writer), executable,
-                 f"--user-data-dir={folder}", *FLAGS, "--enable-unsafe-extension-debugging", "--remote-debugging-pipe", "--no-startup-window"],
-                env=environment(), pass_fds=(command_reader, answer_writer), start_new_session=True,
+                 f"--user-data-dir={folder}", *FLAGS, *extra, "--enable-unsafe-extension-debugging", "--remote-debugging-pipe", "--no-startup-window"],
+                env={**environment(), **(chooser_environment() if chooser_folder else {})}, cwd=chooser_folder, pass_fds=(command_reader, answer_writer), start_new_session=True,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         finally:
@@ -138,6 +167,8 @@ class ControlledBrowser(QObject):
             if not target:
                 callback(None)
                 return
+            if options.get("newWindow") and "windowState" not in options:
+                self._fill_screen(target)
             self.call(
                 "Target.attachToTarget",
                 lambda attached: callback(Page(self, target, attached["sessionId"]) if attached else None),
@@ -145,6 +176,22 @@ class ControlledBrowser(QObject):
             )
 
         self.call("Target.createTarget", created, url=url, **options)
+
+    def _fill_screen(self, target):
+        def found(result):
+            if result:
+                self.call("Browser.setWindowBounds", windowId=result["windowId"], bounds={"windowState": "fullscreen"})
+
+        self.call("Browser.getWindowForTarget", found, targetId=target)
+
+    def refill_screen(self, target):
+        def found(result):
+            if result:
+                self.call(
+                    "Browser.setWindowBounds", lambda _: self._fill_screen(target), windowId=result["windowId"],
+                    bounds={"windowState": "normal"})
+
+        self.call("Browser.getWindowForTarget", found, targetId=target)
 
     def add_extension(self, folder, callback):
         self.call("Extensions.loadUnpacked", lambda _: callback(), path=str(folder))
@@ -174,12 +221,13 @@ class ControlledBrowser(QObject):
     def stop(self):
         if not self.running:
             return
+        self.call("Browser.close")
         self.notifier.setEnabled(False)
         self.notifier.deleteLater()
         self.notifier = None
         process, self.process = self.process, None
         self.pending.clear()
         self.buffer = b""
-        stop_process(process)
+        stop_process(process, asked=True)
         os.close(self.reader)
         os.close(self.writer)

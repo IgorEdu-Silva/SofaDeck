@@ -27,8 +27,22 @@ Item {
         {
             visual: buttons,
             title: "Os botões principais",
-            text: "Quando um programa não funciona com controle, o analógico vira mouse. "
-                + "A seção Botões explica todos os comandos."
+            text: "Valem sempre que o SofaDeck está na tela."
+        },
+        {
+            visual: padMode,
+            title: "Modo controle",
+            text: "Nos jogos, os botões vão direto para o jogo. Nos vídeos, eles comandam o player."
+        },
+        {
+            visual: mouseMode,
+            title: "Modo mouse e teclado",
+            text: "Entra sozinho em programas e páginas que não entendem controle. Nesse modo, use estes botões."
+        },
+        {
+            visual: shortcuts,
+            title: "Atalhos prontos para usar",
+            text: "Eles já vêm escolhidos. Para trocar ou ver todos os comandos, abra a seção Botões nas configurações."
         },
         {
             visual: guideButton,
@@ -205,7 +219,7 @@ Item {
         property string key: ""
         property string label: ""
 
-        width: 520 * Theme.unit
+        width: 590 * Theme.unit
         spacing: 22 * Theme.unit
 
         Rectangle {
@@ -298,7 +312,54 @@ Item {
             Command { key: introduction.labels.north; label: "Opções" }
             Command { key: introduction.labels.back; label: "Voltar" }
             Command { key: introduction.labels.west; label: "Buscar" }
-            Command { key: introduction.labels.select + "  " + introduction.labels.start; label: "Usar o mouse" }
+            Command { key: introduction.labels.select; label: "Controlar a música" }
+        }
+    }
+
+    Component {
+        id: padMode
+
+        Grid {
+            columns: 2
+            columnSpacing: 48 * Theme.unit
+            rowSpacing: 26 * Theme.unit
+
+            Command { key: introduction.labels.guide; label: "Mostrar o SofaDeck" }
+            Command { key: "Outros botões"; label: "O que o jogo definir" }
+            Command { key: introduction.labels.confirm; label: "Pausar o vídeo" }
+            Command { key: "◀  ▶"; label: "Escolher no player" }
+            Command { key: introduction.labels.back; label: "Sair do vídeo" }
+            Command { key: introduction.labels.north; label: "Legendas" }
+        }
+    }
+
+    Component {
+        id: mouseMode
+
+        Grid {
+            columns: 2
+            columnSpacing: 48 * Theme.unit
+            rowSpacing: 26 * Theme.unit
+
+            Command { key: "Analógico esquerdo"; label: "Mover o mouse" }
+            Command { key: "Analógico direito"; label: "Rolar a página" }
+            Command { key: introduction.labels.confirm; label: "Clicar" }
+            Command { key: introduction.labels.north; label: "Abrir o teclado" }
+            Command { key: introduction.labels.west; label: "Apagar" }
+            Command { key: introduction.labels.r1; label: "Enter" }
+        }
+    }
+
+    Component {
+        id: shortcuts
+
+        Column {
+            spacing: 26 * Theme.unit
+
+            Command { width: 1000 * Theme.unit; key: core.settings.modeShortcut; label: "Trocar entre controle e mouse" }
+            Command { width: 1000 * Theme.unit; visible: key !== ""; key: core.settings.closeShortcut; label: "Segure 1 segundo para fechar o programa" }
+            Command { width: 1000 * Theme.unit; key: introduction.labels.select + " + " + introduction.labels.west; label: "Tela cheia nos sites" }
+            Command { width: 1000 * Theme.unit; visible: key !== ""; key: core.settings.shortcut; label: "Abrir o SofaDeck de qualquer tela" }
         }
     }
 

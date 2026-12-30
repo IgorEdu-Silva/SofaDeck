@@ -23,6 +23,11 @@ SW_SHOWNOACTIVATE = 4
 SW_SHOWMINNOACTIVE = 7
 SW_RESTORE = 9
 WM_CLOSE = 0x0010
+WM_QUERYENDSESSION = 0x0011
+WM_ENDSESSION = 0x0016
+SMTO_ABORTIFHUNG = 0x0002
+END_LIMIT = 4000
+SW_HIDE = 0
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_ASYNCWINDOWPOS = 0x4000
@@ -88,6 +93,8 @@ declare(user32.AttachThreadInput, w.BOOL, w.DWORD, w.DWORD, w.BOOL)
 declare(kernel32.GetCurrentThreadId, w.DWORD)
 declare(user32.ShowWindowAsync, w.BOOL, w.HWND, ctypes.c_int)
 declare(user32.PostMessageW, w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+declare(
+    user32.SendMessageTimeoutW, w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t))
 declare(user32.SetWindowPos, w.BOOL, w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT)
 declare(user32.MonitorFromWindow, w.HMONITOR, w.HWND, w.DWORD)
 declare(user32.MonitorFromPoint, w.HMONITOR, w.POINT, w.DWORD)
@@ -240,11 +247,14 @@ def _bring_forward_together(handle):
         user32.AttachThreadInput(own, other, False)
 
 
-def close_windows(pid):
-    windows = [handle for handle in top_level_windows() if process_of(handle) == pid and user32.IsWindowVisible(handle)]
-    for handle in windows:
-        user32.PostMessageW(handle, WM_CLOSE, 0, 0)
-    return bool(windows)
+def end_session(pid):
+    window = next((handle for handle in top_level_windows() if process_of(handle) == pid and user32.IsWindowVisible(handle)), None)
+    if not window:
+        return False
+    answer = ctypes.c_size_t()
+    for message, value in ((WM_QUERYENDSESSION, 0), (WM_ENDSESSION, 1)):
+        user32.SendMessageTimeoutW(window, message, value, 0, SMTO_ABORTIFHUNG, END_LIMIT, ctypes.byref(answer))
+    return True
 
 
 def stem(path):

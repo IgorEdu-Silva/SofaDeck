@@ -16,22 +16,23 @@ O SofaDeck reúne jogos, emuladores, vídeos e música em uma tela grande e simp
 
 - **Encontra seus jogos, emuladores, lojas e programas** e separa tudo em listas.
 - **Jogos dos emuladores e recompiladores** na mesma tela, com capa, abrindo direto no jogo.
-- **YouTube, Netflix e Crunchyroll** com catálogo para navegar pelo controle.
+- **YouTube, Netflix e Crunchyroll** com catálogo, busca e player próprios, tudo pelo controle.
+- **VLC**: filmes, séries, vídeos, imagens e áudios das suas pastas e pendrives.
 - **Spotify**: suas playlists, com pausar, avançar e voltar.
-- **VLC**: vídeos das suas pastas e pendrives, tocados em sequência.
 - **Modo mouse e teclado**: o controle vira mouse nos programas que não funcionam com controle.
+- **Botões do seu controle na tela**: as letras e os símbolos mudam conforme o controle que você está usando.
 
 | Emuladores | Vídeos do computador |
 |---|---|
-| ![Lista de emuladores](imagens/emuladores.png) | ![Pasta de vídeos aberta no SofaDeck](imagens/videos.png) |
+| ![Lista de emuladores](imagens/emuladores.png) | ![Seção Vídeos do VLC no SofaDeck](imagens/videos.png) |
 
 | Assistindo pelo VLC | Configurações |
 |---|---|
-| ![Vídeo com a barra de comandos](imagens/vlc.png) | ![Tela de configurações](imagens/configuracoes.png) |
+| ![Vídeo com os botões do player](imagens/vlc.png) | ![Tela de configurações](imagens/configuracoes.png) |
 
 ## Seus jogos em um só lugar
 
-Em **Configurações**, ligue a opção de mostrar os jogos dos emuladores na lista **Jogos**. Ela fica dividida em partes, que você troca com **ZL / ZR**:
+Em **Configurações**, ligue a opção de mostrar os jogos dos emuladores na lista **Jogos**. Ela fica dividida em partes, que você troca com **LT / RT** (**L2 / R2** no PlayStation):
 
 - **Emuladores**: jogos do DuckStation (PlayStation 1), PCSX2 (PlayStation 2), RPCS3 (PlayStation 3), ShadPS4 (PlayStation 4).
 - **Lojas**: jogos das lojas instaladas no computador.
@@ -39,7 +40,7 @@ Em **Configurações**, ligue a opção de mostrar os jogos dos emuladores na li
 
 ### Ordem dos jogos dos emuladores
 
-Aperte **X** em um jogo de emulador e escolha **Ordenar jogos dos emuladores**:
+Abra as opções de um jogo de emulador (**Y** no Xbox, **△** no PlayStation) e escolha **Ordenar jogos dos emuladores**:
 
 | Opção | Como fica |
 |---|---|
@@ -60,6 +61,31 @@ As imagens vêm de [psx-covers](https://github.com/xlenore/psx-covers), [ps2-cov
 ### Direto para o jogo
 
 Alguns jogos abrem uma tela de configurações antes de começar. Ligue **Configurações → Pular configurações e ir direto para o jogo** para não passar por ela, quando o jogo permitir.
+
+## Vídeos e streaming
+
+### Entrar na sua conta
+
+Netflix e Crunchyroll pedem login antes de mostrar o catálogo. O YouTube também funciona sem conta.
+
+1. Abra o aplicativo e escolha **Fazer login**. A página oficial aparece com o cursor já no campo de e-mail.
+2. Siga os três passos mostrados na parte de baixo da tela: colocar o e-mail, colocar a senha e aguardar carregar por completo.
+3. O SofaDeck percebe que você entrou e volta sozinho para o catálogo.
+
+O login é feito na página oficial de cada serviço e fica guardado em um perfil separado do seu navegador, só neste computador. É preciso ter uma assinatura da Netflix ou da Crunchyroll para assistir.
+
+### Assistindo
+
+O player tem botões para pausar, avançar e voltar 10 segundos. Legendas, qualidade e lista de episódios aparecem quando o serviço ou o vídeo oferece. Os botões somem depois de 5 segundos e voltam quando você mexe no controle. Para sair do vídeo, o SofaDeck pede confirmação.
+
+### Vídeos do computador
+
+O VLC é dividido em **Início**, **Filmes**, **Séries**, **Vídeos**, **Imagens** e **Áudios**. O SofaDeck separa os arquivos assim:
+
+- **Filmes**: pastas com um vídeo grande. O nome da pasta vira o nome do filme.
+- **Séries**: pastas com vários vídeos em sequência.
+
+Para mostrar a capa de filmes e séries, o nome da pasta é pesquisado no catálogo [Cinemeta](https://v3-cinemeta.strem.io), pela internet. Sem internet ou sem resultado, aparece uma imagem do próprio vídeo.
 
 ## Animação de abertura
 
@@ -126,22 +152,33 @@ Mantenha a pasta `SofaDeck` onde ela está, porque o programa roda a partir dela
 
 Abra o **SofaDeck** pelo menu de aplicativos ou pelo Menu Iniciar. Em **Configurações**, você pode fazer com que ele abra junto com o computador ou ao conectar o controle.
 
-Os nomes dos botões mudam de um controle para outro. Na tabela abaixo, A é o botão da direita, B o de baixo, X o de cima e Y o da esquerda. Na tela, o SofaDeck mostra os do seu controle.
+Na primeira vez, uma introdução mostra como usar o controle.
 
-| Botão | No menu |
-|---|---|
-| L / R | Trocar de seção |
-| ZL / ZR | Trocar de parte na lista Jogos|
-| A | Abrir |
-| B | Voltar |
-| X | Opções |
-| Y | Buscar |
-| Home | Mostrar ou esconder o SofaDeck |
+Na tela, o SofaDeck mostra sempre os botões do controle que você está usando. Se houver mais de um conectado, vale o último em que você mexeu.
 
-Dentro de um programa, **− e +** juntos alternam entre dois modos:
+| Xbox | PlayStation | No menu |
+|---|---|---|
+| LB / RB | L1 / R1 | Trocar de seção |
+| LT / RT | L2 / R2 | Trocar de parte na lista Jogos |
+| A | ✕ | Abrir |
+| B | ○ | Voltar |
+| Y | △ | Opções |
+| X | □ | Buscar |
+| Botão Xbox | Botão PS | Mostrar ou esconder o SofaDeck |
+
+Dentro de um programa, o controle funciona de dois jeitos:
 
 - **Modo controle**: os botões vão direto para o jogo.
-- **Modo mouse e teclado**: o analógico move o mouse, A clica e X abre o teclado na tela.
+- **Modo mouse e teclado**: o analógico esquerdo move o mouse, **A** (ou **✕**) clica e **Y** (ou **△**) abre o teclado na tela.
+
+Estes atalhos já vêm prontos:
+
+| Atalho | O que faz |
+|---|---|
+| **Select + Start** | Alterna entre os dois modos |
+| Segurar **Select + RB** (ou **R1**) por 1 segundo | Fecha o programa aberto |
+
+Nos controles mais novos, Select e Start têm outros nomes: View e Menu no Xbox, Create e Options no PlayStation.
 
 A seção **Botões** explica todos os comandos e permite trocar os atalhos.
 

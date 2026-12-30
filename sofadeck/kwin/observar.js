@@ -1,4 +1,5 @@
 const SERVICE = "org.sofadeck.Shell";
+const HELPER = "Auxiliar do SofaDeck";
 
 function report(window) {
     callDBus(SERVICE, "/Shell", SERVICE, "windowActivated",
@@ -27,8 +28,17 @@ function reportList(removed) {
     callDBus(SERVICE, "/Shell", SERVICE, "windowsChanged", JSON.stringify(windows));
 }
 
+function hideHelper(window) {
+    if (String(window.resourceClass) === "sofadeck-streaming" && String(window.caption).indexOf(HELPER) === 0) {
+        window.minimized = true;
+        window.skipTaskbar = window.skipSwitcher = window.skipPager = true;
+    }
+}
+
 function watch(window) {
     if (window.normalWindow) {
+        hideHelper(window);
+        window.captionChanged.connect(function () { hideHelper(window); });
         window.minimizedChanged.connect(function () { reportList(null); });
         window.fullScreenChanged.connect(function () {
             if (workspace.activeWindow === window) {

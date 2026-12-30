@@ -7,6 +7,7 @@ from PySide6.QtGui import QGuiApplication
 from . import identity, win32
 from .instance import SHELL, Instance
 from .paths import MINIMIZED_WINDOWS
+from .streaming.helper import TITLE
 
 WATCH_INTERVAL = 200
 FOCUS_AGAIN = 120
@@ -31,6 +32,13 @@ def covers_screen(handle):
     screen = win32.monitor_area(win32.user32.MonitorFromWindow(handle, win32.MONITOR_NEAREST))
     return (window.left <= screen.left and window.top <= screen.top and window.right >= screen.right
             and window.bottom >= screen.bottom)
+
+
+def hide_helper(handle):
+    found = win32.process_of(handle) in identity.own_windows and win32.title_of(handle).startswith(TITLE)
+    if found:
+        win32.user32.ShowWindowAsync(handle, win32.SW_HIDE)
+    return found
 
 
 class Windows(QObject):
@@ -81,7 +89,7 @@ class Windows(QObject):
     def _scan(self):
         own = os.getpid()
         stacked = [
-            handle for handle in win32.top_level_windows() if win32.process_of(handle) != own and is_program_window(handle)
+            handle for handle in win32.top_level_windows() if win32.process_of(handle) != own and is_program_window(handle) and not hide_helper(handle)
         ]
         self.identities = {handle: known for handle, known in self.identities.items() if handle in stacked}
         described = {handle: self._describe(handle) for handle in stacked}
