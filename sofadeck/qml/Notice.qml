@@ -9,11 +9,12 @@ Item {
     property bool shown: false
     readonly property bool present: card.opacity > 0
 
-    function show(newIcon, newTitle, newDetail) {
+    function show(newIcon, newTitle, newDetail, duration) {
         icon = newIcon
         title = newTitle
         detail = newDetail
         shown = true
+        timer.interval = duration || 2600
         timer.restart()
     }
 

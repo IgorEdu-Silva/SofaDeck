@@ -21,6 +21,6 @@ def find(folder, names):
 def for_app(app):
     game = app.steam_game
     if not game:
-        return {}
+        return {"cover": app.cover, "hero": app.hero} if app.cover or app.hero else {}
     folder = STEAM_CACHE / game
     return {kind: find(folder, names) for kind, names in FILES.items()}

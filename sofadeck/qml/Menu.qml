@@ -56,14 +56,37 @@ Item {
             name: "Mostrar nas listas", title: "Mostrar nas listas", icon: "preferences-system",
             value: filterNames[core.settings.filter],
             run: () => chooseNamed("Mostrar nas listas", "filter", filterNames)
-        },
+        }
+    ].concat(core.settings.hasEmulatorGames || core.settings.hasRecompLauncher ? [{
+        name: gamesTitle, title: gamesTitle, icon: "input-gaming",
+        url: "Aparecem na lista Jogos e abrem direto no jogo",
+        value: core.settings.list_games ? "Sim" : "Não",
+        run: () => core.choose("list_games", !core.settings.list_games)
+    }] : []).concat(core.gameSections.length && core.settings.hasEmulatorGames ? [{
+        name: "Ordem dos jogos dos emuladores", title: "Ordem dos jogos dos emuladores", icon: "input-gaming",
+        value: emulatorSortNames[emulatorSort],
+        run: () => chooseEmulatorSort()
+    }, {
+        name: "Baixar capas 3D dos jogos", title: "Baixar capas 3D dos jogos", icon: "input-gaming",
+        url: "Imagens de " + core.settings.coverCredits,
+        value: core.settings.covers === "sim" ? "Sim" : "Não",
+        run: () => core.choose("covers", core.settings.covers === "sim" ? "nao" : "sim")
+    }] : []).concat(core.settings.hasRecompLauncher ? [{
+        name: "Pular configurações e ir direto para o jogo", title: "Pular configurações e ir direto para o jogo", icon: "input-gaming",
+        url: "Jogos do RecompLauncher, quando disponível",
+        value: core.settings.skip_setup ? "Sim" : "Não",
+        run: () => core.choose("skip_setup", !core.settings.skip_setup)
+    }] : []).concat([
         {
             name: "Reportar bugs", title: "Reportar bugs", icon: "tools-report-bug",
             url: "Envia ao projeto os erros guardados neste computador",
             value: core.bugs.count ? core.bugs.count + (core.bugs.count > 1 ? " erros" : " erro") : "Nenhum erro",
             run: () => reportBugs()
         }
-    ]
+    ])
+    readonly property string gamesTitle: "Mostrar os jogos " + [
+        core.settings.hasEmulatorGames ? "dos emuladores" : "", core.settings.hasRecompLauncher ? "do RecompLauncher" : ""
+    ].filter(name => name).join(" e ") + " na lista Jogos"
     readonly property string buttonsGroup: "Botões"
     readonly property var buttonItems: [
         {
@@ -101,6 +124,8 @@ Item {
         }
     ]
     readonly property var sortNames: ({ nome: "A–Z", mais_usados: "Mais usados", recentes: "Usados por último" })
+    readonly property var emulatorSortNames: ({ agrupado: "Agrupar por console", nome: "Por nome, A–Z", console: "Por console, A–Z" })
+    readonly property string emulatorSort: core.settings.emulator_sort
     readonly property var filterNames: ({ todos: "Todos", usados: "Já usados", nunca_usados: "Nunca usados" })
     readonly property var sizeNames: ({ pequeno: "Pequeno", normal: "Normal", grande: "Grande" })
     readonly property string homeGroup: "Início"
@@ -122,13 +147,56 @@ Item {
     readonly property bool showingHome: !library && groups[group].name === homeGroup
     readonly property int row: Math.min(homeRow, Math.max(0, homeRows.length - 1))
     property var library: null
-    readonly property var items: library ? library.items : showingHome ? homeRows[row].items : groups[group].apps
+    readonly property bool showingGames: !library && core.gameSections.length > 0 && groups[group].name === "Jogos"
+    readonly property var sections: showingGames ? core.gameSections.filter(name => groups[group].apps.some(app => app.section === name)) : []
+    property string sectionName: ""
+    readonly property int section: Math.max(0, sections.indexOf(sectionName))
+    readonly property var sectionItems: showingGames ? groups[group].apps.filter(app => app.section === sections[section]) : []
+    readonly property bool showingEmulated: showingGames && sections[section] === "Emuladores"
+    readonly property bool showingEmulator: library !== null && library.app !== undefined && library.app.id !== "recomplauncher"
+    readonly property bool grouped: showingEmulated && emulatorSort === "agrupado"
+    readonly property var platforms: grouped ? [...new Set(sectionItems.map(game => game.console))] : []
+    property string platformName: ""
+    readonly property int platform: Math.max(0, platforms.indexOf(platformName))
+    readonly property bool covered: consent.visible || coverOffer.visible || guide.visible || musicPanel.visible || choice.visible
+    readonly property bool circular: showingGames || (library !== null && library.playable > 0 && core.gameSections.length > 0)
+    readonly property var items: library ? library.items : showingHome ? homeRows[row].items
+        : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
     readonly property var selectedItem: items[Math.min(view.currentIndex, items.length - 1)] || null
-    readonly property bool compact: !showingHome && !showingSettings && items.length > 14
-    readonly property var view: showingHome && homeLists[row] ? homeLists[row] : showingSettings ? settingsList : compact ? grid : strip
+    readonly property bool compact: !showingHome && !showingSettings && !circular && !(library && library.playable) && items.length > 14
+    readonly property var view: showingHome && homeLists[row] ? homeLists[row] : showingSettings ? settingsList : circular ? carousel : compact ? grid : strip
     readonly property bool canChange: selectedItem !== null && selectedItem.key !== undefined && !showingOpen && !showingSettings && groups[group].name !== systemGroup
 
+    Timer {
+        interval: 400
+        running: menu.visible && menu.showingEmulated && !menu.covered && core.view === "menu"
+        onTriggered: {
+            if (core.emulatorsShown())
+                missingCovers.interval = 6500
+        }
+    }
+
+    Timer {
+        id: missingCovers
+        interval: 900
+        running: menu.visible && (menu.showingEmulated || menu.showingEmulator) && !menu.covered && core.view === "menu"
+        onTriggered: {
+            interval = 900
+            core.emulatorGamesShown()
+        }
+    }
+
+    Timer {
+        interval: 900
+        running: menu.visible && menu.circular && !menu.covered && core.view === "menu"
+        onTriggered: core.gamesShown()
+    }
+
     function act(name) {
+        if (coverOffer.visible) {
+            coverOffer.act(name)
+            return
+        }
         if (consent.visible) {
             consent.act(name)
             return
@@ -148,10 +216,12 @@ Item {
         switch (name) {
         case "left": step(showingSettings ? 0 : -1); break
         case "right": step(showingSettings ? 0 : 1); break
-        case "up": showingHome ? moveRow(-1) : step(showingSettings ? -1 : compact ? -grid.columns : 0); break
-        case "down": showingHome ? moveRow(1) : step(showingSettings ? 1 : compact ? grid.columns : 0); break
+        case "up": grouped ? showPlatform(-1) : showingHome ? moveRow(-1) : step(showingSettings ? -1 : compact ? -grid.columns : 0); break
+        case "down": grouped ? showPlatform(1) : showingHome ? moveRow(1) : step(showingSettings ? 1 : compact ? grid.columns : 0); break
         case "l1": show((group + groups.length - 1) % groups.length); break
         case "r1": show((group + 1) % groups.length); break
+        case "l2": showSection(-1); break
+        case "r2": showSection(1); break
         case "confirm": open(view.currentIndex); break
         case "back":
             if (library)
@@ -169,6 +239,7 @@ Item {
         choice.close()
         guide.visible = false
         musicPanel.visible = false
+        coverOffer.visible = false
         core.dismissNotice()
         library = null
     }
@@ -177,7 +248,25 @@ Item {
         homeRow = Math.max(0, Math.min(row + amount, homeRows.length - 1))
     }
 
+    function showSection(amount) {
+        if (sections.length < 2)
+            return
+        sectionName = sections[(section + amount + sections.length) % sections.length]
+        select(0)
+    }
+
+    function showPlatform(amount) {
+        if (platforms.length < 2)
+            return
+        platformName = platforms[(platform + amount + platforms.length) % platforms.length]
+        select(0)
+    }
+
     function step(amount) {
+        if (circular) {
+            carousel.move(amount)
+            return
+        }
         const target = view.currentIndex + amount
         if (target >= 0 && target < items.length)
             view.currentIndex = target
@@ -267,6 +356,29 @@ Item {
         function onSearched(text, items) {
             menu.showResults(text, items)
         }
+
+        function onGroupsChanged() {
+            if (menu.library && menu.library.app)
+                menu.library = menu.libraryOf(menu.library.app, menu.library.position)
+        }
+
+        function onCoverOffer(name, preview, missing) {
+            if ((menu.showingEmulated || menu.showingEmulator) && !menu.covered)
+                coverOffer.open(name, preview, missing)
+        }
+
+        function onCloseUnfinished(name) {
+            menu.askToForceClose(name)
+        }
+    }
+
+    function askToForceClose(name) {
+        guide.visible = false
+        musicPanel.visible = false
+        choice.open("A aplicação não foi fechada por completo", name + " continua aberto. Deseja fechar?", [
+            { title: "Sim", url: "O que não foi salvo pode ser perdido", run: () => core.forceClose() },
+            { title: "Não", run: () => {} }
+        ])
     }
 
     function closeSelected() {
@@ -274,16 +386,24 @@ Item {
             core.closeWindow(selectedItem.id)
     }
 
-    function openLibrary(app, position) {
-        const games = core.libraryGames(app.id).map(game => ({
-            id: app.id, key: app.id + "|" + game.path, name: game.name, icon: app.icon, run: () => core.launchGame(app.id, game.path, game.name)
-        }))
-        library = {
+    function libraryOf(app, position) {
+        const games = core.libraryGames(app.id)
+        return {
+            app: app,
             title: "Jogos do " + app.name,
             playable: games.length,
             position: position,
             items: games.concat([{ name: "Abrir o programa " + app.name, icon: app.icon, run: () => core.launch(app.id) }])
         }
+    }
+
+    function openLibrary(app, position) {
+        const opened = libraryOf(app, position)
+        if (!opened.playable) {
+            core.launch(app.id)
+            return
+        }
+        library = opened
         select(0)
     }
 
@@ -329,6 +449,15 @@ Item {
             choice.open(app.name, app.detail || "", first)
             return
         }
+        if (app.path) {
+            choice.open(app.name, "Está na lista " + app.category, first.concat(showingEmulated ? [
+                { title: "Ordenar jogos dos emuladores", run: () => chooseEmulatorSort() }
+            ] : []).concat([
+                { title: "Ordenar e filtrar", run: () => showSorting() },
+                { title: "Ocultar a lista " + tab, run: () => change(() => core.setTabHidden(tab, true)) }
+            ]))
+            return
+        }
         choice.open(app.name, "Está na lista " + app.category, first.concat([
             { title: "Ordenar e filtrar", run: () => showSorting() },
             { title: "Mudar de lista", run: () => showCategories(app) },
@@ -351,8 +480,20 @@ Item {
         choice.open(title, "", namedChoices(setting, names))
     }
 
+    function chooseEmulatorSort() {
+        choice.open("Ordem dos jogos dos emuladores", "", Object.keys(emulatorSortNames).map(value => ({
+            title: emulatorSortNames[value],
+            value: emulatorSort === value ? "Atual" : "",
+            run: () => {
+                core.choose("emulator_sort", value)
+                select(0)
+            }
+        })))
+    }
+
     function showSorting() {
-        choice.open("Ordenar e filtrar", "Vale para todas as listas",
+        choice.open("Ordenar e filtrar", core.gameSections.length && core.settings.hasEmulatorGames
+                ? "Vale para todas as listas. Os jogos dos emuladores têm uma ordem própria" : "Vale para todas as listas",
             namedChoices("sort", sortNames).concat(namedChoices("filter", filterNames)
                 .map(item => Object.assign(item, { title: "Mostrar: " + item.title.toLowerCase() }))))
     }
@@ -525,11 +666,75 @@ Item {
 
     Strip {
         id: strip
-        visible: !menu.compact && !menu.showingSettings && !menu.showingHome
+        visible: !menu.compact && !menu.circular && !menu.showingSettings && !menu.showingHome
         anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 72 * Theme.unit }
         anchors.leftMargin: -64 * Theme.unit
         anchors.rightMargin: -64 * Theme.unit
         items: visible ? menu.items : []
+        onOpened: position => menu.open(position)
+    }
+
+    Row {
+        id: sectionBar
+        visible: menu.sections.length > 1
+        anchors { horizontalCenter: parent.horizontalCenter; top: header.bottom; topMargin: 14 * Theme.unit }
+        height: 56 * Theme.unit
+        spacing: 28 * Theme.unit
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: core.labels.l2 || ""
+            color: Theme.muted
+            font.pixelSize: 20 * Theme.unit
+        }
+
+        Tabs {
+            width: natural
+            model: menu.sections
+            selected: menu.section
+            onChosen: position => menu.showSection(position - menu.section)
+        }
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: core.labels.r2 || ""
+            color: Theme.muted
+            font.pixelSize: 20 * Theme.unit
+        }
+    }
+
+    Row {
+        id: platformBar
+        visible: menu.grouped
+        anchors { horizontalCenter: parent.horizontalCenter; top: sectionBar.bottom; topMargin: 6 * Theme.unit }
+        height: visible ? 56 * Theme.unit : 0
+        spacing: 24 * Theme.unit
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: menu.platforms.length > 1
+            text: "▲▼"
+            color: Theme.muted
+            font.pixelSize: 18 * Theme.unit
+        }
+
+        Tabs {
+            width: natural
+            model: menu.platforms
+            selected: menu.platform
+            onChosen: position => menu.showPlatform(position - menu.platform)
+        }
+    }
+
+    Carousel {
+        id: carousel
+        visible: menu.circular
+        anchors { left: parent.left; right: parent.right; top: platformBar.bottom; bottom: caption.top }
+        anchors.leftMargin: -64 * Theme.unit
+        anchors.rightMargin: -64 * Theme.unit
+        anchors.topMargin: 24 * Theme.unit
+        anchors.bottomMargin: 28 * Theme.unit
+        items: menu.circular ? menu.items : []
         onOpened: position => menu.open(position)
     }
 
@@ -592,14 +797,34 @@ Item {
     }
 
     Column {
+        id: caption
         visible: !menu.compact && !menu.showingSettings
         anchors { horizontalCenter: parent.horizontalCenter; bottom: actions.top; bottomMargin: 40 * Theme.unit }
         width: parent.width * 0.8
         spacing: 10 * Theme.unit
 
+        Rectangle {
+            visible: menu.circular && consoleName.text !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: consoleName.implicitWidth + 40 * Theme.unit
+            height: 44 * Theme.unit
+            radius: height / 2
+            color: "#d9272e39"
+
+            Text {
+                id: consoleName
+                anchors.centerIn: parent
+                text: menu.selectedItem && menu.selectedItem.console ? (menu.grouped ? "Jogos do " : "") + menu.selectedItem.console : ""
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.pixelSize: 24 * Theme.unit
+                font.weight: Font.DemiBold
+            }
+        }
+
         Image {
             id: logo
-            visible: status === Image.Ready && !menu.showingHome
+            visible: status === Image.Ready && !menu.showingHome && !menu.circular
             anchors.horizontalCenter: parent.horizontalCenter
             width: 520 * Theme.unit
             height: 230 * Theme.unit
@@ -616,11 +841,11 @@ Item {
             text: menu.selectedItem ? menu.selectedItem.name : ""
             textFormat: Text.PlainText
             color: Theme.text
-            font.pixelSize: (menu.showingHome ? 52 : 72) * Theme.unit
+            font.pixelSize: (menu.showingHome || menu.circular ? 52 : 72) * Theme.unit
             horizontalAlignment: Text.AlignHCenter
             font.weight: Font.Bold
             wrapMode: Text.Wrap
-            maximumLineCount: menu.showingHome ? 1 : 2
+            maximumLineCount: menu.showingHome || menu.circular ? 1 : 2
             elide: Text.ElideRight
         }
 
@@ -781,6 +1006,11 @@ Item {
 
     MusicPanel {
         id: musicPanel
+        anchors.fill: parent
+    }
+
+    CoverOffer {
+        id: coverOffer
         anchors.fill: parent
     }
 

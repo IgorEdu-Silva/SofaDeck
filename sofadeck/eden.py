@@ -1,9 +1,11 @@
 import re
 from pathlib import Path
 
+from .covers import saved
 from .paths import CONFIG_HOME
 
 CONFIG = CONFIG_HOME / "eden" / "qt-config.ini"
+CONSOLE = "Nintendo Switch"
 FORMATS = {".nsp", ".xci", ".nro"}
 FOLDER = re.compile(r"^Paths\\gamedirs\\(\d+)\\(path|deep_scan)=(.*)$")
 TITLE_ID = re.compile(r"\[([0-9A-Fa-f]{16})\]")
@@ -47,7 +49,8 @@ def games(config=CONFIG):
             continue
         for path in paths:
             if path.suffix.lower() in FORMATS and path.is_file() and is_base_game(path):
-                found.setdefault(path.name, {"name": game_name(path), "path": str(path)})
+                name = game_name(path)
+                found.setdefault(path.name, {"name": name, "path": str(path), "code": name, "cover": saved(CONSOLE, name)})
     return sorted(found.values(), key=lambda game: game["name"].lower())
 
 

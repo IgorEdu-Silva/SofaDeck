@@ -3,10 +3,11 @@ import subprocess
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QRect, Signal
+from PySide6.QtCore import Property, QRect, Signal, Slot
 
 from . import win32
-from .core import CLOSE_LIMIT, KEYBOARD, Core
+from .catalog import RECOMP_LAUNCHER
+from .core import KEYBOARD, Core
 from .programs import STORE_CLASSES
 
 NEEDS_PERMISSION = 740
@@ -82,19 +83,21 @@ class WindowsCore(Core):
     def _signal_group(process, number):
         return
 
-    def _check_closing(self):
+    def _learn_window(self, app, window_id):
+        window = next((window for window in self.window_details if window["id"] == window_id), None)
+        if window and window["windowClass"].lower() != RECOMP_LAUNCHER:
+            super()._learn_window(app, window_id)
+
+    def _closable_pids(self):
+        programs = {pid: win32.program_of(pid)[0] for pid in super()._closable_pids()}
+        return {pid for pid, path in programs.items() if path and Path(path).name.lower() not in PROTECTED}
+
+    @Slot()
+    def forceClose(self):
+        self.closing.update(forced=True, announced=True, since=time.monotonic())
         process = self.closing["process"]
-        remaining = [window for window in self.window_details if window["id"] in self.closing["windows"]]
-        if not remaining and (not process or process.poll() is not None):
-            self.close_check.stop()
-            return
-        if time.monotonic() - self.closing["since"] < CLOSE_LIMIT:
-            return
-        self.close_check.stop()
         if process and process.poll() is None:
             end_tree(process.pid)
-        shared = {window["pid"] for window in self.window_details if window["id"] not in self.closing["windows"]}
-        for pid in {window["pid"] for window in remaining} - shared:
-            path, _ = win32.program_of(pid)
-            if path and Path(path).name.lower() not in PROTECTED:
-                end_tree(pid)
+        for pid in self._closable_pids():
+            end_tree(pid)
+        self.close_check.start()

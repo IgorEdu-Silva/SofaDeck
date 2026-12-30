@@ -6,8 +6,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
 
-from . import identity, registry, shell, win32
-from .catalog import APPS, CHOOSABLE, EMULATORS, GAMES, MUSIC_IDS, NATIVE_MODES, OTHERS, STORES, WEB_APP, App, Catalog, streaming_apps
+from . import emulators, identity, registry, shell, stores, win32
+from .catalog import (
+    APPS, CHOOSABLE, EMULATORS, GAMES, HEROIC_ID, MUSIC_IDS, NATIVE_MODES, OTHERS, STORES, WEB_APP, App, Catalog,
+    store_games, streaming_apps,
+)
 
 START_MENU = "Microsoft/Windows/Start Menu/Programs"
 TASKBAR_PINS = "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
@@ -67,6 +70,8 @@ def _known(path):
     name = win32.stem(path)
     if name in KNOWN:
         return KNOWN[name]
+    if name.startswith("pcsx2-qt"):
+        return KNOWN["pcsx2-qt"]
     if name.startswith("duckstation"):
         return "org.duckstation.DuckStation", EMULATORS
     if EMULATOR.match(name):
@@ -233,12 +238,21 @@ def gog_games():
     return apps
 
 
+def heroic_games(apps):
+    if HEROIC_ID not in apps:
+        return {}
+    for game in stores.heroic_games():
+        if game["folder"]:
+            identity.folders[str(Path(game["folder"])).lower() + "\\"] = f"heroic_{game['runner']}_{game['id']}".lower()
+    return store_games({HEROIC_ID: apps[HEROIC_ID]})
+
+
 def installed_apps():
     games = {**steam_games(), **epic_games(), **gog_games()}
     found = {**packaged_apps(), **shortcut_apps()}
     own = {identity.folder_key(app.command[0]) for app in found.values()} & games.keys()
     others = {app_id: app for app_id, app in found.items() if identity.folder_key(app.command[0]) not in own}
-    return {**others, **games}
+    return {**others, **games, **heroic_games(found)}
 
 
 def default_browser(apps):
@@ -282,3 +296,4 @@ class WindowsCatalog(Catalog):
                 apps[app_id].category = category
         self.apps = apps
         self.taskbar_order = order
+        emulators.locate(apps)

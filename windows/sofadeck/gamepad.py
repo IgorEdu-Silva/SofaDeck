@@ -6,6 +6,8 @@ SONY = 0x054C
 STICK_THRESHOLD = 0.55
 STICK_RELEASE = 0.35
 DEADZONE = 0.18
+TRIGGER_THRESHOLD = 0.5
+TRIGGER_RELEASE = 0.3
 AXIS_LIMIT = 32767
 READ_INTERVAL = 8
 SCAN_INTERVAL = 1500
@@ -38,12 +40,14 @@ AXES = {
     "rx": sdl2.SDL_CONTROLLER_AXIS_RIGHTX, "ry": sdl2.SDL_CONTROLLER_AXIS_RIGHTY,
 }
 
+TRIGGERS = {"l2": sdl2.SDL_CONTROLLER_AXIS_TRIGGERLEFT, "r2": sdl2.SDL_CONTROLLER_AXIS_TRIGGERRIGHT}
+
 LABELS = {
-    "nintendo": {"confirm": "A", "back": "B", "west": "Y", "north": "X", "l1": "L", "r1": "R",
+    "nintendo": {"confirm": "A", "back": "B", "west": "Y", "north": "X", "l1": "L", "r1": "R", "l2": "ZL", "r2": "ZR",
                  "select": "−", "start": "+", "guide": "Home"},
-    "sony": {"confirm": "✕", "back": "○", "west": "□", "north": "△", "l1": "L1", "r1": "R1",
+    "sony": {"confirm": "✕", "back": "○", "west": "□", "north": "△", "l1": "L1", "r1": "R1", "l2": "L2", "r2": "R2",
              "select": "Create", "start": "Options", "guide": "PS"},
-    "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB",
+    "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB", "l2": "LT", "r2": "RT",
              "select": "View", "start": "Menu", "guide": "Xbox"},
 }
 
@@ -77,6 +81,9 @@ class Pad(QObject):
         for name, axis in AXES.items():
             position = max(-1.0, sdl2.SDL_GameControllerGetAxis(self.controller, axis) / AXIS_LIMIT)
             self.axes[name] = position if abs(position) > DEADZONE else 0.0
+        for name, axis in TRIGGERS.items():
+            pulled = sdl2.SDL_GameControllerGetAxis(self.controller, axis) / AXIS_LIMIT
+            self._set(name, pulled > (TRIGGER_RELEASE if name in self.held else TRIGGER_THRESHOLD))
 
     def _set(self, name, down):
         if down and name not in self.held:

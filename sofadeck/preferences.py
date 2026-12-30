@@ -5,6 +5,8 @@ from .paths import CONFIG_HOME
 
 SORTS = ("nome", "mais_usados", "recentes")
 FILTERS = ("todos", "usados", "nunca_usados")
+EMULATOR_SORTS = ("agrupado", "nome", "console")
+COVERS = ("sim", "nao")
 SIZES = {"pequeno": 0.85, "normal": 1.0, "grande": 1.12}
 MODE_SHORTCUT = ["select", "start"]
 DEFAULT_PATH = CONFIG_HOME / "sofadeck" / "preferencias.json"
@@ -34,6 +36,14 @@ class Preferences:
         self.monitor = self._typed(data, "monitor", str)
         self.sounds = data.get("sons") is not False
         self.stick = data.get("navegar_com_analogico") is not False
+        self.introduced = self._typed(data, "apresentacao_vista", bool)
+        self.list_games = self._typed(data, "jogos_dos_emuladores_na_lista", bool)
+        self.skip_setup = self._typed(data, "ir_direto_para_o_jogo", bool)
+        self.direct_games = [str(item) for item in self._typed(data, "jogos_com_opcao_direta", list)]
+        self.games_announced = self._typed(data, "aviso_de_jogos_visto", bool)
+        self.emulator_sort = self._one_of(data, "ordem_dos_emuladores", EMULATOR_SORTS)
+        self.grouping_announced = self._typed(data, "aviso_de_agrupamento_visto", bool)
+        self.covers = self._one_of(data, "capas_3d", ("", *COVERS))
 
     def _load(self):
         try:
@@ -85,6 +95,14 @@ class Preferences:
             "monitor": self.monitor,
             "sons": self.sounds,
             "navegar_com_analogico": self.stick,
+            "apresentacao_vista": self.introduced,
+            "jogos_dos_emuladores_na_lista": self.list_games,
+            "ir_direto_para_o_jogo": self.skip_setup,
+            "jogos_com_opcao_direta": self.direct_games,
+            "aviso_de_jogos_visto": self.games_announced,
+            "ordem_dos_emuladores": self.emulator_sort,
+            "aviso_de_agrupamento_visto": self.grouping_announced,
+            "capas_3d": self.covers,
         }, indent=2, ensure_ascii=False))
         os.replace(temporary, self.path)
 

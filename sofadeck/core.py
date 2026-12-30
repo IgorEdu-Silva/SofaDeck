@@ -11,9 +11,11 @@ from PySide6.QtGui import QGuiApplication
 
 from . import artwork, power, recomp, search, startup
 from .bugs import BugSender
-from .catalog import CHOOSABLE, MOUSE, PAD, browser_app
+from .catalog import CHOOSABLE, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, Game, browser_app
+from .covers import CREDITS, Covers
 from .gamepad import EXTRA_LABELS
-from .preferences import FILTERS, MODE_SHORTCUT, SIZES, SORTS
+from .paths import PACKAGE
+from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, SIZES, SORTS
 from .screens import Screens
 from .spotify import library as music_library
 from .streaming import SERVICES
@@ -28,11 +30,13 @@ MUSIC = "musica"
 MUSIC_START_LIMIT = 60
 
 DIRECTIONS = {"left", "right", "up", "down"}
+TRIGGERS = {"l2", "r2"}
 REPEATED = DIRECTIONS | {"west"}
 REPEAT_DELAY = 380
 REPEAT_INTERVAL = 90
 FRAME = 8
 LAUNCH_GRACE = 20
+GAMES_HINT_DELAY = 1200
 LOADING_CHECK = 200
 LOADING_MINIMUM = 1.2
 LOADING_SETTLE = 0.9
@@ -61,8 +65,17 @@ CLOSE_HOLD = 1000
 CLOSE_CHECK = 250
 CLOSE_LIMIT = 3
 
-SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"}, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
-CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "stick": (True, False)}
+SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"} | TRIGGERS, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
+CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "stick": (True, False),
+           "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS}
+
+INTRODUCED_GROUPS = [
+    {"name": name, "icon": str(PACKAGE / "introducao" / f"{drawing}.svg"), "tint": tint}
+    for name, drawing, tint in (
+        ("Jogos", "jogos", "#3f78c9"), ("Emuladores", "emuladores", "#d9793a"),
+        ("Lojas", "lojas", "#8a63d2"), ("Programas", "programas", "#2f9c8d"),
+    )
+]
 
 MOUSE_BUTTONS = {
     "confirm": e.BTN_LEFT,
@@ -78,8 +91,12 @@ MOUSE_BUTTONS = {
 
 
 class Core(QObject):
+    divides_games = True
     action = Signal(str)
     toast = Signal(str, str, str)
+    hint = Signal(str, str, str)
+    closeUnfinished = Signal(str)
+    coverOffer = Signal(str, str, int)
     windowsChanged = Signal()
     viewChanged = Signal()
     stateChanged = Signal()
@@ -90,6 +107,7 @@ class Core(QObject):
     bugsChanged = Signal()
     captureChanged = Signal()
     noticeChanged = Signal()
+    introducingChanged = Signal()
     searched = Signal(str, "QVariantList")
     sound = Signal(str)
     quitRequested = Signal()
@@ -159,6 +177,16 @@ class Core(QObject):
         self.stick_direction = None
         self.last_frame = time.monotonic()
         self.repeating = deque(maxlen=1)
+        self.games_hint = QTimer(self, singleShot=True, interval=GAMES_HINT_DELAY)
+        self.games_hint.timeout.connect(self._announce_games)
+
+        self.covers = Covers(self)
+        self.covers.offered.connect(self._offer_covers)
+        self.covers.stored.connect(self._covers_stored)
+        self.covers.finished.connect(self._covers_finished)
+        self.covers_requested = False
+        self.recomp_covers = Covers(self)
+        self.recomp_covers.stored.connect(self._covers_stored)
 
         self.repeat = QTimer(self)
         self.repeat.timeout.connect(self._repeat)
@@ -229,7 +257,7 @@ class Core(QObject):
     def _app_item(self, app):
         return {
             "id": app.id, "key": app.id, "name": app.name, "icon": app.icon, "category": app.category,
-            "library": app.library is not None, "detail": self.usage.text(app.id), **artwork.for_app(app),
+            "library": app.library is not None, "detail": self.usage.text(app.id), "section": app.section, **artwork.for_app(app),
         }
 
     def _saved_item(self, key, name):
@@ -239,12 +267,22 @@ class Core(QObject):
             return None
         if not path:
             return self._app_item(app)
-        if not app.library or not Path(path).exists():
+        if not app.library:
             return None
+        game = self.catalog.game(app, path)
+        if not game and not (Path(path).is_absolute() and Path(path).exists()):
+            return None
+        return self._game_item(game or Game(app, name, path))
+
+    def _game_item(self, game):
         return {
-            "id": app.id, "key": key, "name": name, "icon": app.icon, "path": path, "library": False,
-            "detail": self.usage.text(key),
+            "id": game.app.id, "key": game.id, "name": game.name, "icon": game.app.icon, "path": game.path,
+            "library": False, "category": GAMES, "cover": game.cover, "hero": game.hero, "detail": self.usage.text(game.id),
+            "section": game.section, "console": game.app.library.CONSOLE,
         }
+
+    def _item(self, entry):
+        return self._game_item(entry) if isinstance(entry, Game) else self._app_item(entry)
 
     @Property("QVariantList", notify=groupsChanged)
     def home(self):
@@ -258,9 +296,75 @@ class Core(QObject):
     @Property("QVariantList", notify=groupsChanged)
     def groups(self):
         return [
-            {"name": name, "apps": [self._app_item(app) for app in apps]}
-            for name, apps in self.catalog.groups(self.usage)
+            {"name": name, "apps": [self._item(app) for app in apps]}
+            for name, apps in self.catalog.groups(self.usage, sort_emulated=self.divides_games)
         ]
+
+    @Property("QVariantList", constant=True)
+    def gameSections(self):
+        return GAME_SECTIONS if self.divides_games else []
+
+    @Slot(result=bool)
+    def emulatorsShown(self):
+        preferences = self.catalog.preferences
+        if self.introducing or preferences.grouping_announced or preferences.emulator_sort != "agrupado":
+            return False
+        preferences.grouping_announced = True
+        try:
+            preferences.save()
+        except OSError as error:
+            self._warn("Não foi possível salvar", error.strerror)
+            return False
+        self.hint.emit("input-gaming", f"Mude a ordem em Opções ({self.labels['north']})", "Jogos agrupados por console")
+        return True
+
+    @Slot()
+    def gamesShown(self):
+        if not self.divides_games or self.introducing:
+            return
+        self.recomp_covers.download(self.catalog.without_cover(recompiled=True))
+
+    @Slot()
+    def emulatorGamesShown(self):
+        if not self.divides_games or self.introducing:
+            return
+        answer = self.catalog.preferences.covers
+        if answer == "sim":
+            self.covers.download(self.catalog.without_cover(recompiled=False))
+        elif not answer:
+            self.covers.offer(self.catalog.without_cover(recompiled=False))
+
+    def _offer_covers(self, name, preview):
+        if self._view == MENU and not self.catalog.preferences.covers:
+            self.coverOffer.emit(name, preview, len(self.covers.wanted(self.catalog.without_cover(recompiled=False))))
+
+    @Slot(bool)
+    def answerCovers(self, wanted):
+        self.covers.forget_preview()
+        self.choose("covers", "sim" if wanted else "nao")
+
+    def _request_covers(self):
+        if self.covers.busy:
+            return
+        missing = self.covers.wanted(self.catalog.without_cover(recompiled=False))
+        if missing:
+            self.covers_requested = True
+            self.toast.emit("folder-download", "Baixando as capas dos jogos", "Elas aparecem conforme ficam prontas")
+            self.covers.download(missing)
+
+    def _covers_stored(self):
+        self.catalog.forget_games()
+        self.groupsChanged.emit()
+
+    def _covers_finished(self, found, total):
+        requested, self.covers_requested = self.covers_requested, False
+        if not requested:
+            return
+        if self.covers.unreachable:
+            self._warn("Não consegui baixar todas as capas", "Tento de novo quando você abrir os jogos")
+            return
+        absent = total - found
+        self.toast.emit("folder-download", "Capas dos jogos prontas", f"{found} de {total}" if absent else "")
 
     @Slot(str, result=bool)
     def isPinned(self, key):
@@ -294,10 +398,7 @@ class Core(QObject):
             if search.matches(text, app.name):
                 found.append(self._app_item(app))
             if app.library:
-                found += [
-                    item for game in app.library.games() if search.matches(text, game["name"])
-                    if (item := self._saved_item(f"{app.id}|{game['path']}", game["name"]))
-                ]
+                found += [self._game_item(game) for game in self.catalog.games(app) if search.matches(text, game.name)]
         return sorted(found, key=lambda item: search.order(text, item["name"]))
 
     @Property("QVariantList", notify=groupsChanged)
@@ -467,6 +568,50 @@ class Core(QObject):
             self._warn("Não foi possível salvar", error.strerror)
         self.launch(app.id)
 
+    @Property(bool, notify=introducingChanged)
+    def introducing(self):
+        return not self.catalog.preferences.introduced
+
+    @Property("QVariantList", constant=True)
+    def introducedGroups(self):
+        return INTRODUCED_GROUPS
+
+    @Property("QVariantList", notify=groupsChanged)
+    def introducedApps(self):
+        services = [{"name": service.name, "icon": service.icon} for service in SERVICES.values()]
+        return services + [{"name": "Spotify", "icon": self.musicIcon or "spotify"}]
+
+    @Slot()
+    def finishIntroduction(self):
+        self.catalog.preferences.introduced = True
+        self.introducingChanged.emit()
+        try:
+            self.catalog.preferences.save()
+        except OSError as error:
+            self._warn("Não foi possível salvar", error.strerror)
+        self.games_hint.start()
+
+    def _announce_games(self):
+        preferences = self.catalog.preferences
+        if self._view != MENU or self.introducing or preferences.games_announced:
+            return
+        owners = [app for app in self.catalog.libraries() if self.catalog.games(app)]
+        if not owners:
+            return
+        names = [name for name, present in (
+            ("dos emuladores", any(app.id != RECOMP_LAUNCHER for app in owners)),
+            ("do RecompLauncher", any(app.id == RECOMP_LAUNCHER for app in owners)),
+        ) if present]
+        preferences.games_announced = True
+        try:
+            preferences.save()
+        except OSError as error:
+            self._warn("Não foi possível salvar", error.strerror)
+            return
+        self.hint.emit(
+            "input-gaming", "Abra as Configurações e habilite para abrir direto", f"Jogos {' e '.join(names)}",
+        )
+
     @Slot()
     def dismissNotice(self):
         self._set_notice({})
@@ -508,6 +653,15 @@ class Core(QObject):
     def _belongs(self, window, app):
         return bool(app and {window["windowClass"].lower(), window["desktopFile"].lower()} & app.window_keys)
 
+    def _learn_window(self, app, window_id):
+        window = next((window for window in self.window_details if window["id"] == window_id), None)
+        if app and app.game and window:
+            app.window_keys |= {window["windowClass"].lower(), window["desktopFile"].lower()} - {"", RECOMP_LAUNCHER}
+
+    def _game_process_alive(self):
+        game = self.followed_app and self.followed_app.game
+        return bool(game and self.loading_process and self.loading_process.poll() is None)
+
     def _follow(self, app, window_id=None):
         self.return_check.stop()
         self.pending_follow = None
@@ -515,6 +669,7 @@ class Core(QObject):
         self.followed = {window["id"] for window in self.window_details if self._belongs(window, app)}
         if window_id:
             self.followed.add(window_id)
+            self._learn_window(app, window_id)
         self.opened_app = app
         self.opened_windows = set(self.followed)
         self.away_since = None
@@ -610,7 +765,7 @@ class Core(QObject):
             return BIG_PICTURE_LEFT_WAIT
         if any(window["id"] in self.followed for window in self.window_details):
             return HIDDEN_WINDOW_WAIT
-        return RETURN_SWAP_WAIT if self._may_swap_window() else RETURN_SETTLE
+        return RETURN_SWAP_WAIT if self._may_swap_window() or self._game_process_alive() else RETURN_SETTLE
 
     def _return_successor(self):
         candidates = [
@@ -645,12 +800,12 @@ class Core(QObject):
         self._follow(self.returned_app, window["id"])
         self._set_view(HIDDEN)
 
-    def _show_loading(self, app, name):
+    def _show_loading(self, app, name, picture=None):
         self._unfollow()
         self.returned_at = None
         self.pending_follow = app
         self.sound.emit("abrir")
-        self._loading = {"name": name, "icon": app.icon, **artwork.for_app(app)}
+        self._loading = {"name": name, "icon": app.icon, **(picture or artwork.for_app(app))}
         self._loading_help = False
         self.loading_app = app
         self.loading_process = None
@@ -723,6 +878,8 @@ class Core(QObject):
         fresh = [window for window in self.window_details if window["id"] not in self.windows_before_launch]
         if app.steam_game:
             return [window for window in fresh if window["windowClass"].lower() != "steam"]
+        if app.game:
+            return [window for window in fresh if window["windowClass"].lower() != RECOMP_LAUNCHER] or fresh
         if app.native or app.library:
             return [
                 window for window in self.window_details
@@ -859,6 +1016,8 @@ class Core(QObject):
             self.groupsChanged.emit()
             self.bug_sender.check_account()
             self.bugsChanged.emit()
+            if not self.catalog.preferences.games_announced:
+                self.games_hint.start()
         if view != self._view:
             self.displays.refresh()
         self._view = view
@@ -874,8 +1033,9 @@ class Core(QObject):
 
     def _pressed(self, name):
         if self.capturing:
-            self.captured.append(name)
-            self.captureChanged.emit()
+            if name not in TRIGGERS:
+                self.captured.append(name)
+                self.captureChanged.emit()
             return
         self._watch_close(name)
         if name == "guide" and self.streaming.signing_in and not self._view:
@@ -925,16 +1085,25 @@ class Core(QObject):
         self._count_usage()
         self.launch_key = None
         self.returned_at = None
-        self.closing = {
-            "windows": {window["id"] for window in windows}, "process": process, "since": time.monotonic(),
-        }
+        self._start_closing(windows, app.name, app.icon, process, True)
         self.windows.close_all([window["id"] for window in windows])
         self._signal_group(process, signal.SIGTERM)
-        self.close_check.start()
         self.current = None
         self.foreign_title = ""
         self._set_view(MENU)
-        self.toast.emit(app.icon, "Programa fechado", app.name)
+
+    def _start_closing(self, windows, name, icon, process=None, announced=False):
+        self.closing = {
+            "windows": {window["id"] for window in windows}, "pids": {window["pid"] for window in windows},
+            "known": {window["id"] for window in self.window_details}, "process": process,
+            "since": time.monotonic(), "name": name, "icon": icon, "announced": announced, "forced": False,
+        }
+        self.close_check.start()
+
+    def _finish_closing(self):
+        self.close_check.stop()
+        if self.closing["announced"]:
+            self.toast.emit(self.closing["icon"], "Programa fechado", self.closing["name"])
 
     @staticmethod
     def _signal_group(process, number):
@@ -944,29 +1113,52 @@ class Core(QObject):
             except ProcessLookupError:
                 pass
 
+    def _still_open(self):
+        closing = self.closing
+        return [
+            window for window in self.window_details if window["id"] in closing["windows"]
+            or (window["pid"] in closing["pids"] and window["id"] not in closing["known"])
+        ]
+
+    def _closable_pids(self):
+        remaining = self._still_open()
+        kept = {window["id"] for window in remaining}
+        shared = {window["pid"] for window in self.window_details if window["id"] not in kept}
+        return {pid for pid in {window["pid"] for window in remaining} - shared if pid > 1}
+
     def _check_closing(self):
         process = self.closing["process"]
-        remaining = [window for window in self.window_details if window["id"] in self.closing["windows"]]
-        if not remaining and (not process or process.poll() is not None):
-            self.close_check.stop()
+        running = process and process.poll() is None
+        if not running and not self._still_open():
+            self._finish_closing()
             return
         if time.monotonic() - self.closing["since"] < CLOSE_LIMIT:
             return
-        self.close_check.stop()
-        self._signal_group(process, signal.SIGKILL)
-        shared = {window["pid"] for window in self.window_details if window["id"] not in self.closing["windows"]}
-        for pid in {window["pid"] for window in remaining} - shared:
-            if pid > 1:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+        if self.closing["forced"]:
+            self.close_check.stop()
+            self._warn("Não foi possível fechar", self.closing["name"])
+        elif self._view == HIDDEN or not (running or self._closable_pids()):
+            self.close_check.stop()
+        elif self._view == MENU:
+            self.close_check.stop()
+            self.closeUnfinished.emit(self.closing["name"])
+
+    @Slot()
+    def forceClose(self):
+        self.closing.update(forced=True, announced=True, since=time.monotonic())
+        self._signal_group(self.closing["process"], signal.SIGKILL)
+        for pid in self._closable_pids():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        self.close_check.start()
 
     def _route(self, name):
         owner = self._owner()
         self.routes[name] = owner
         if owner == "ui":
-            if name != "start" or self._view == KEYBOARD:
+            if name != "start" or self._view == KEYBOARD or self.introducing:
                 self._play(name)
                 self.action.emit(name)
             self._start_repeat(name)
@@ -1139,18 +1331,20 @@ class Core(QObject):
     @Slot(str, result="QVariantList")
     def libraryGames(self, app_id):
         app = self.catalog.apps.get(app_id)
-        return app.library.games() if app and app.library else []
+        return [self._game_item(game) for game in self.catalog.games(app)] if app else []
 
     @Slot(str, str, str)
     def launchGame(self, app_id, path, name):
         app = self.catalog.apps.get(app_id)
         if not app or not app.library:
             return
-        self._use(app)
-        self.mode = PAD
-        self.launch_key, self.launch_name = f"{app.id}|{path}", name
-        self.launched_at = time.monotonic()
+        game = self.catalog.game(app, path)
+        picture = {"cover": game.cover, "hero": game.hero} if game else {}
         command = app.command + app.library.game_arguments(path)
+        if app.id == RECOMP_LAUNCHER:
+            self._launch_recomp(app.as_game(path, name), command, name, picture)
+            return
+        self._prepare_game(app, path, name)
 
         def start(found):
             if found:
@@ -1159,9 +1353,43 @@ class Core(QObject):
                 self._set_view(HIDDEN)
                 self.toast.emit(app.icon, "Feche-o para trocar de jogo", f"{app.name} já está aberto")
             else:
-                self._spawn(app, command, name)
+                self._spawn(app, command, name, picture)
 
         self.windows.activate(app.window_keys, start)
+
+    def _prepare_game(self, app, path, name):
+        self._use(app)
+        self.mode = PAD
+        self.launch_key, self.launch_name = f"{app.id}|{path}", name
+        self.launched_at = time.monotonic()
+
+    def _launch_recomp(self, app, command, name, picture):
+        opened = self.tracked.get(f"{app.id}|{app.game}")
+        window = opened and next((
+            window for window in self.window_details
+            if window["id"] == opened["window"] or self._belongs(window, opened["app"])
+        ), None)
+        if window:
+            self._use(opened["app"])
+            self.mode = PAD
+            self._follow_open(opened["app"], window["id"])
+            self._set_view(HIDDEN)
+            self._place(window["id"])
+            return
+        self._apply_skip_setup(app.game)
+        self._prepare_game(app, app.game, name)
+        self._spawn(app, command, name, picture)
+
+    def _apply_skip_setup(self, game_id):
+        preferences = self.catalog.preferences
+        added = game_id in preferences.direct_games
+        try:
+            kept = recomp.set_direct(game_id, preferences.skip_setup, added)
+            if kept != added:
+                preferences.toggle(preferences.direct_games, game_id, kept)
+                preferences.save()
+        except OSError as error:
+            self._warn("Não foi possível pular as configurações", error.strerror)
 
     def _button_text(self, names):
         labels = {**EXTRA_LABELS, **self.pads.labels()}
@@ -1183,6 +1411,13 @@ class Core(QObject):
             "size": preferences.size,
             "scale": SIZES[preferences.size],
             "monitor": preferences.monitor,
+            "list_games": preferences.list_games,
+            "emulator_sort": preferences.emulator_sort,
+            "covers": preferences.covers,
+            "coverCredits": CREDITS,
+            "skip_setup": preferences.skip_setup,
+            "hasEmulatorGames": any(app.id != RECOMP_LAUNCHER for app in self.catalog.libraries()),
+            "hasRecompLauncher": any(app.id == RECOMP_LAUNCHER for app in self.catalog.libraries()),
         }
 
     @Property(bool, notify=captureChanged)
@@ -1209,6 +1444,11 @@ class Core(QObject):
     def choose(self, name, value):
         if value in CHOICES.get(name, ()):
             self._change_setting(name, value)
+            if name == "skip_setup" and not value:
+                for game_id in list(self.catalog.preferences.direct_games):
+                    self._apply_skip_setup(game_id)
+            if name == "covers" and value == "sim":
+                self._request_covers()
             self.groupsChanged.emit()
 
     @Slot(str)
@@ -1405,8 +1645,8 @@ class Core(QObject):
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
-    def _spawn(self, app, command=None, name=None):
-        self._show_loading(app, name or app.name)
+    def _spawn(self, app, command=None, name=None, picture=None):
+        self._show_loading(app, name or app.name, picture)
         try:
             self.loading_process = self._start_process(app, command)
         except OSError as error:
@@ -1431,7 +1671,7 @@ class Core(QObject):
         player = self.streaming.player
         if self._view == LOADING or window_class.lower() in (WINDOW_CLASS, player.window_class if player else ""):
             return
-        app = self.catalog.match_window(desktop_file, window_class)
+        app = self.catalog.match_window(desktop_file, window_class) or self._opened_game(desktop_file, window_class)
         if app and app.music and self._music_is_starting():
             return
         if app:
@@ -1451,6 +1691,12 @@ class Core(QObject):
             self.announce.start()
         else:
             self._announce_if_visible()
+
+    def _opened_game(self, *names):
+        app = self.current
+        if app and app.game and ({name.lower() for name in names} & app.window_keys or self._game_process_alive()):
+            return app
+        return None
 
     def _announce_if_visible(self):
         if self._view == HIDDEN:
@@ -1484,6 +1730,11 @@ class Core(QObject):
     @Slot(str)
     def closeWindow(self, window_id):
         self.launched_at = 0.0
+        window = next((window for window in self.window_details if window["id"] == window_id), None)
+        if window:
+            app = self.catalog.match_window(window["desktopFile"], window["windowClass"])
+            name = app.name if app else window["caption"] or window["windowClass"]
+            self._start_closing([window], name, app.icon if app else window["windowClass"])
         self.windows.close(window_id)
 
     @Slot()

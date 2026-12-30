@@ -7,7 +7,7 @@ Item {
     property string icon: ""
     property string cover: ""
     property bool active: false
-    readonly property color tint: iconColors.of(icon)
+    property color tint: iconColors.of(icon)
     readonly property real radius: 22 * Theme.unit
     signal clicked()
 

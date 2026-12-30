@@ -12,10 +12,14 @@ SWAPPED_DRIVERS = {"xpad", "xpadneo", "microsoft"}
 STICK_THRESHOLD = 0.55
 STICK_RELEASE = 0.35
 DEADZONE = 0.18
+TRIGGER_THRESHOLD = 0.5
+TRIGGER_RELEASE = 0.3
 
 BASE_BUTTONS = {
     e.BTN_TL: "l1",
     e.BTN_TR: "r1",
+    e.BTN_TL2: "l2",
+    e.BTN_TR2: "r2",
     e.BTN_SELECT: "select",
     e.BTN_START: "start",
     e.BTN_MODE: "guide",
@@ -28,11 +32,11 @@ BASE_BUTTONS = {
 }
 
 LABELS = {
-    "nintendo": {"confirm": "A", "back": "B", "west": "Y", "north": "X", "l1": "L", "r1": "R",
+    "nintendo": {"confirm": "A", "back": "B", "west": "Y", "north": "X", "l1": "L", "r1": "R", "l2": "ZL", "r2": "ZR",
                  "select": "−", "start": "+", "guide": "Home"},
-    "sony": {"confirm": "✕", "back": "○", "west": "□", "north": "△", "l1": "L1", "r1": "R1",
+    "sony": {"confirm": "✕", "back": "○", "west": "□", "north": "△", "l1": "L1", "r1": "R1", "l2": "L2", "r2": "R2",
              "select": "Create", "start": "Options", "guide": "PS"},
-    "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB",
+    "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB", "l2": "LT", "r2": "RT",
              "select": "Select", "start": "Start", "guide": "Guide"},
 }
 
@@ -76,6 +80,10 @@ class Pad(QObject):
         self.buttons = self._button_map()
         self.absinfo = dict(self.device.capabilities().get(e.EV_ABS, []))
         self.axis_names = self._axis_map()
+        self.trigger_names = self._trigger_map()
+        if self.trigger_names:
+            self.buttons.pop(e.BTN_TL2, None)
+            self.buttons.pop(e.BTN_TR2, None)
         self.notifier = QSocketNotifier(self.device.fd, QSocketNotifier.Type.Read, self)
         self.notifier.activated.connect(self._read)
 
@@ -95,6 +103,18 @@ class Pad(QObject):
     def _axis_map(self):
         right = (e.ABS_RX, e.ABS_RY) if e.ABS_RX in self.absinfo else (e.ABS_Z, e.ABS_RZ)
         return {e.ABS_X: "lx", e.ABS_Y: "ly", right[0]: "rx", right[1]: "ry"}
+
+    def _trigger_map(self):
+        axes = {e.ABS_Z: "l2", e.ABS_RZ: "r2", e.ABS_BRAKE: "l2", e.ABS_GAS: "r2"}
+        return {code: name for code, name in axes.items() if code in self.absinfo and code not in self.axis_names}
+
+    def _handle_trigger(self, code, value):
+        name, info = self.trigger_names[code], self.absinfo[code]
+        pulled = (value - info.min) / ((info.max - info.min) or 1)
+        if pulled > TRIGGER_THRESHOLD:
+            self._set(name, True)
+        elif pulled < TRIGGER_RELEASE:
+            self._set(name, False)
 
     def _read(self):
         try:
@@ -123,6 +143,9 @@ class Pad(QObject):
             negative, positive = ("left", "right") if code == e.ABS_HAT0X else ("up", "down")
             self._set(negative, value < 0)
             self._set(positive, value > 0)
+            return
+        if code in self.trigger_names:
+            self._handle_trigger(code, value)
             return
         name = self.axis_names.get(code)
         if not name:

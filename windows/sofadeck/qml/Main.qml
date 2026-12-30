@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 
 Window {
     id: root
@@ -13,7 +14,7 @@ Window {
     component Page: Item {
         property bool current: false
 
-        anchors.fill: parent
+        anchors { fill: parent; margins: 64 * Theme.unit }
         opacity: current ? 1 : 0
         visible: opacity > 0
 
@@ -45,6 +46,10 @@ Window {
         target: core
 
         function onAction(name) {
+            if (introduction.shown) {
+                introduction.act(name)
+                return
+            }
             const page = root.pages[core.view]
             if (page)
                 page.act(name)
@@ -63,6 +68,10 @@ Window {
 
         function onToast(icon, title, detail) {
             notice.show(icon, title, detail)
+        }
+
+        function onHint(icon, title, detail) {
+            notice.show(icon, title, detail, 6000)
         }
     }
 
@@ -97,7 +106,14 @@ Window {
         }
 
         Item {
-            anchors { fill: parent; margins: 64 * Theme.unit }
+            anchors.fill: parent
+            layer.enabled: introduction.opacity > 0
+            layer.effect: MultiEffect {
+                blurEnabled: true
+                blur: introduction.opacity
+                blurMax: 64
+                autoPaddingEnabled: false
+            }
 
             Page { current: root.shownView === "menu"; Menu { id: menu; anchors.fill: parent } }
             Page { current: root.shownView === "streaming"; Streaming { id: catalogue; anchors.fill: parent } }
@@ -108,6 +124,12 @@ Window {
                 current: root.shownView === "carregando"
                 Loading { id: loading; anchors.fill: parent; running: loadingPage.visible && root.visible }
             }
+        }
+
+        Introduction {
+            id: introduction
+            anchors.fill: parent
+            shown: core.introducing && root.shownView === "menu"
         }
     }
 
@@ -161,7 +183,7 @@ Window {
         visible: notice.shown || notice.present
         color: "transparent"
         flags: root.overlay | Qt.WindowTransparentForInput
-        width: 760 * Theme.unit
+        width: 1000 * Theme.unit
         height: 140 * Theme.unit
         x: root.area.x + root.area.width - width - 48 * Theme.unit
         y: root.area.y + 48 * Theme.unit

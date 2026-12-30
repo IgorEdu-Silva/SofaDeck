@@ -8,11 +8,14 @@ O SofaDeck reúne jogos, emuladores, vídeos e música em uma tela grande e simp
 - transmite o computador para a televisão;
 - só quer jogar, assistir ou ouvir música, sem mouse nem teclado.
 
+> **O SofaDeck não disponibiliza nenhum jogo.** Ele apenas lista e agrupa de forma facilitada o que você já possue.
+
 ![Seção Apps do SofaDeck](imagens/apps.png)
 
 ## O que ele faz
 
 - **Encontra seus jogos, emuladores, lojas e programas** e separa tudo em listas.
+- **Jogos dos emuladores e do RecompLauncher** na mesma tela, com capa, abrindo direto no jogo.
 - **YouTube, Netflix e Crunchyroll** com catálogo para navegar pelo controle.
 - **Spotify**: suas playlists, com pausar, avançar e voltar.
 - **VLC**: vídeos das suas pastas e pendrives, tocados em sequência.
@@ -25,6 +28,39 @@ O SofaDeck reúne jogos, emuladores, vídeos e música em uma tela grande e simp
 | Assistindo pelo VLC | Configurações |
 |---|---|
 | ![Vídeo com a barra de comandos](imagens/vlc.png) | ![Tela de configurações](imagens/configuracoes.png) |
+
+## Seus jogos em um só lugar
+
+Em **Configurações**, ligue **Mostrar os jogos dos emuladores e do RecompLauncher na lista Jogos**. A lista **Jogos** fica dividida em quatro partes, que você troca com **ZL / ZR**:
+
+- **Emuladores**: jogos do DuckStation (PlayStation 1), PCSX2 (PlayStation 2), RPCS3 (PlayStation 3) e Eden (Nintendo Switch).
+- **Recomp**: jogos instalados pelo RecompLauncher.
+- **Lojas**: jogos da Steam, da Epic e da GOG.
+- **Outros**: os demais jogos do computador.
+
+### Ordem dos jogos dos emuladores
+
+Aperte **X** em um jogo de emulador e escolha **Ordenar jogos dos emuladores**:
+
+| Opção | Como fica |
+|---|---|
+| **Agrupar por console** (padrão) | Um console por vez. Para cima e para baixo trocam de console |
+| **Por nome, A–Z** | Todos os jogos juntos, em ordem alfabética |
+| **Por console, A–Z** | Todos na mesma lista: PlayStation 1, 2, 3 e Nintendo Switch, cada um em ordem alfabética |
+
+![Jogos dos emuladores agrupados por console](imagens/agrupamento.png)
+
+### Capas dos jogos
+
+Se faltar a capa de algum jogo de emulador, o SofaDeck mostra uma prévia e pergunta se você quer baixar. Os jogos de PlayStation ganham capa 3D, e os de Nintendo Switch aparecem como cartucho. As capas dos jogos do RecompLauncher são baixadas sozinhas.
+
+Você pode mudar a resposta em **Configurações → Baixar capas 3D dos jogos**.
+
+As imagens vêm de [psx-covers](https://github.com/xlenore/psx-covers), [ps2-covers](https://github.com/xlenore/ps2-covers) e [GameTDB](https://www.gametdb.com).
+
+### Direto para o jogo
+
+Alguns jogos do RecompLauncher abrem uma tela de configurações antes de começar. Ligue **Configurações → Pular configurações e ir direto para o jogo** para não passar por ela, quando o jogo permitir.
 
 ## Requisitos
 
@@ -82,6 +118,7 @@ Os nomes dos botões abaixo são os de um controle da Nintendo. Na tela, o SofaD
 | Botão | No menu |
 |---|---|
 | L / R | Trocar de seção |
+| ZL / ZR | Trocar de parte na lista Jogos|
 | A | Abrir |
 | B | Voltar |
 | X | Opções |

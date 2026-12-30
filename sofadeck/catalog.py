@@ -2,11 +2,11 @@ import re
 import shlex
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
-from . import eden
+from . import duckstation, eden, pcsx2, recomp, rpcs3, stores
 from .paths import CONFIG_HOME, application_dirs
 from .streaming import SERVICES
 
@@ -20,6 +20,8 @@ EMULATORS = "Emuladores"
 GAMES = "Jogos"
 OTHERS = "Outros"
 CATEGORY_ORDER = [GAMES, EMULATORS, STORES, APPS, TASKBAR, OTHERS]
+EMULATED, RECOMPILED, FROM_STORES, OTHER_GAMES = GAME_SECTIONS = ["Emuladores", "Recomp", "Lojas", "Outros"]
+CONSOLES = [library.CONSOLE for library in (duckstation, pcsx2, rpcs3, eden)]
 CHOOSABLE = [GAMES, EMULATORS, STORES, APPS, OTHERS]
 
 OWN_ID = "sofadeck"
@@ -50,13 +52,23 @@ NATIVE_MODES = {
     "rpcs3": NativeMode(("--big-picture",)),
 }
 
+HEROIC_ID = "com.heroicgameslauncher.hgl"
+STORE_GAME = re.compile(r"steam://rungameid/|heroic://launch|lutris:rungame")
 STEAM_GAME = re.compile(r"steam://rungameid/(\d+)")
 
 MUSIC_IDS = {"spotify", "spotify-launcher", "com.spotify.Client", "spotify_spotify"}
 
 WEB_APP = re.compile(r"(^| )--(app-id=|app=https?:)|firefoxpwa site launch")
 
-LIBRARIES = {"dev.eden_emu.eden": eden}
+RECOMP_LAUNCHER = "recomplauncher"
+
+LIBRARIES = {
+    "dev.eden_emu.eden": eden,
+    "pcsx2-qt": pcsx2,
+    "org.duckstation.DuckStation": duckstation,
+    "rpcs3": rpcs3,
+    RECOMP_LAUNCHER: recomp,
+}
 
 
 @dataclass
@@ -71,6 +83,13 @@ class App:
     hidden: bool = False
     pinned: bool = False
     native: NativeMode | None = field(default=None)
+    game: str = ""
+    cover: str = ""
+    hero: str = ""
+
+    @property
+    def section(self):
+        return FROM_STORES if STORE_GAME.search(" ".join([self.id, *self.command])) else OTHER_GAMES
 
     @property
     def steam_game(self):
@@ -97,6 +116,39 @@ class App:
 
     def launch_command(self):
         return self.command + list(self.native.extra) if self.native else self.command
+
+    def as_game(self, path, name):
+        return replace(self, name=name, native=None, category=GAMES, window_keys=set(), game=path)
+
+
+@dataclass
+class Game:
+    app: App
+    name: str
+    path: str
+    cover: str = ""
+    hero: str = ""
+    pinned: bool = False
+    code: str = ""
+    source: str = ""
+    fallback: str = ""
+    needs_cover: bool = False
+
+    @property
+    def console(self):
+        return self.app.library.CONSOLE
+
+    @property
+    def shelf(self):
+        return self.console or self.app.id
+
+    @property
+    def id(self):
+        return f"{self.app.id}|{self.path}"
+
+    @property
+    def section(self):
+        return RECOMPILED if self.app.id == RECOMP_LAUNCHER else EMULATED
 
 
 def parse_exec(line):
@@ -178,6 +230,27 @@ def installed_apps(directories=None):
     return apps
 
 
+def store_games(apps):
+    commands = [" ".join(app.command) for app in apps.values()]
+    found = {}
+    if "steam" in apps:
+        present = {app.steam_game for app in apps.values()}
+        for number, name in stores.steam_games().items():
+            if number not in present:
+                key = f"steam_app_{number}"
+                command = [*apps["steam"].command, f"steam://rungameid/{number}"]
+                found[key] = App(key, name, apps["steam"].icon, command, GAMES, {key})
+    if HEROIC_ID in apps:
+        heroic = apps[HEROIC_ID]
+        for game in stores.heroic_games():
+            if any("heroic://launch" in command and game["id"] in command for command in commands):
+                continue
+            key = f"heroic_{game['runner']}_{game['id']}"
+            command = [*heroic.command, "--no-gui", f"heroic://launch?appName={quote(game['id'])}&runner={game['runner']}"]
+            found[key] = App(key, game["name"], heroic.icon, command, GAMES, {key.lower()}, cover=game["cover"], hero=game["hero"])
+    return found
+
+
 def default_app_id(mime):
     try:
         result = subprocess.run(
@@ -241,10 +314,13 @@ class Catalog:
         self.directories = directories
         self.taskbar_config = taskbar_config
         self.apps = {}
+        self.found_games = {}
+        self.games_found_in = None
         self.reload()
 
     def reload(self):
-        apps = {**installed_apps(self.directories), **streaming_apps()}
+        apps = installed_apps(self.directories)
+        apps = {**apps, **store_games(apps), **streaming_apps()}
         order = []
         for launcher in taskbar_launchers(self.taskbar_config):
             app = resolve_launcher(launcher, apps)
@@ -261,6 +337,32 @@ class Catalog:
 
     def music_app(self):
         return next((app for app in self.apps.values() if app.music), None)
+
+    def games(self, app):
+        if self.games_found_in is not self.apps:
+            self.games_found_in = self.apps
+            self.found_games = {}
+        if app.id not in self.found_games:
+            self.found_games[app.id] = [
+                Game(app, game["name"], game["path"], game.get("cover", ""), game.get("hero", ""), code=game.get("code", ""),
+                     source=game.get("source", ""), fallback=game.get("fallback", ""),
+                     needs_cover=game.get("needs_cover", not game.get("cover")))
+                for game in (app.library.games() if app.library else [])
+            ]
+        return self.found_games[app.id]
+
+    def forget_games(self):
+        self.games_found_in = None
+
+    def without_cover(self, recompiled):
+        return [game for app in self.libraries() if (app.id == RECOMP_LAUNCHER) == recompiled
+                for game in self.games(app) if game.needs_cover]
+
+    def game(self, app, path):
+        return next((game for game in self.games(app) if game.path == path), None)
+
+    def libraries(self):
+        return [app for app in self.apps.values() if app.library and self._listed(app)]
 
     def _listed(self, app):
         return (app.pinned or not app.hidden) and app.id not in self.preferences.hidden_apps
@@ -298,7 +400,15 @@ class Catalog:
             return sorted(apps, key=lambda app: -usage.last(app.id))
         return list(apps)
 
-    def groups(self, usage):
+    def _sort_emulated(self, items):
+        chosen = self.preferences.emulator_sort
+        emulated = sorted(
+            (item for item in items if item.section == EMULATED),
+            key=lambda game: (0 if chosen == "nome" else CONSOLES.index(game.console), game.name.lower()),
+        )
+        return emulated + [item for item in items if item.section != EMULATED]
+
+    def groups(self, usage, sort_emulated=False):
         visible = sorted(
             (app for app in self.apps.values() if self._listed(app)),
             key=lambda app: (not app.pinned, app.name.lower()),
@@ -308,7 +418,12 @@ class Catalog:
         for app in visible:
             if not any(app.command == other.command for other in groups[app.category]):
                 groups[app.category].append(app)
+        if self.preferences.list_games:
+            groups[GAMES] += [game for app in self.libraries() for game in self.games(app)]
+            groups[GAMES].sort(key=lambda item: (not item.pinned, item.name.lower()))
         groups = {name: self._ordered(apps, usage) for name, apps in groups.items()}
+        if sort_emulated:
+            groups[GAMES] = self._sort_emulated(groups[GAMES])
         return [(name, apps) for name, apps in groups.items() if apps and name not in self.preferences.hidden_tabs]
 
     def match_window(self, *names):
