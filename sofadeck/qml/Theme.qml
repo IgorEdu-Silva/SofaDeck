@@ -10,6 +10,7 @@ QtObject {
     readonly property color text: "#f3efe8"
     readonly property color muted: "#a3aab6"
     readonly property color accent: "#f3efe8"
+    readonly property color fresh: "#8fdc9a"
     readonly property color accentText: "#0f1217"
 
     function blend(base, tint, amount) {

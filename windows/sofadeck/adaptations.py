@@ -1,7 +1,7 @@
 import re
 
 from . import (
-    artwork, catalog, core, eden, emulators, game_bar, pad_profiles, portable, recomp, recomp_achievements, rivals, shadps4,
+    artwork, catalog, core, eden, emulator_updates_windows, emulators, game_bar, pad_profiles, portable, recomp, recomp_achievements, rivals, shadps4,
     steam_achievements, win32,
 )
 from .paths import CONFIG_HOME, DATA_HOME
@@ -25,6 +25,7 @@ def adapt():
     eden.game_folders = emulators.eden_folders
     pad_profiles.PROGRAM_ENVIRONMENT = {}
     portable.WINDOWS = True
+    emulator_updates_windows.adapt()
     portable.pad_folder = emulators.pad_folder
     portable.data_folder = emulators.data_folder
     portable.cache_folder = emulators.cache_folder

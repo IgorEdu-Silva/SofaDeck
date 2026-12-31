@@ -22,6 +22,8 @@ jobs:
         run: pip install -r windows/requisitos.txt
 
       - name: Programa
+        env:
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           python windows/montar.py
           pyinstaller --noconfirm --clean --distpath windows/build/saida --workpath windows/build/trabalho windows/SofaDeck.spec

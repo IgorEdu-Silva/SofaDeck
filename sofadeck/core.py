@@ -19,13 +19,15 @@ from .catalog import (
 )
 from .consoles.hub import ConsoleHub
 from .covers import CREDITS, Covers
+from .emulator_updates import EmulatorUpdates
 from .gamepad import EXTRA_LABELS
+from .launcher_update import LauncherUpdate
 from .paths import PACKAGE
 from .scan import ProgramSearch, subfolders
 from .showcase import RETRO, Showcase
 from .preferences import (
     BIG_PICTURES, COVERS, EMULATOR_SORTS, FILTERS, GUIDE_OPENS, GUIDE_OPENS_AND_CLOSES, GUIDE_USES, HOME_PAGES, MODE_SHORTCUT, OPENINGS,
-    PAD_LAYOUTS, PAD_SETUPS, PS2_MENU_SHORTCUT, SIZES, SORTS,
+    PAD_LAYOUTS, PAD_SETUPS, PS2_MENU_SHORTCUT, SIZES, SORTS, UPDATE_USES,
 )
 from .screens import Screens
 from .spotify import library as music_library
@@ -85,6 +87,8 @@ CLOSE_CHECK = 250
 CLOSE_LIMIT = 3
 
 SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"} | TRIGGERS, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
+FIRST_UPDATE_CHECK = 1500
+UPDATE_CHECK = 6 * 3600 * 1000
 FAVORITES_CARD = {
     "favorites": True, "name": "Adicionar emuladores favoritos", "icon": "input-gaming", "category": GAMES, "library": False,
     "detail": "Acesso rápido aos jogos deles", "section": EMULATED, "console": "", "cover": "", "hero": "", "achievements": "",
@@ -92,6 +96,7 @@ FAVORITES_CARD = {
 CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "opening": OPENINGS, "stick": (True, False),
            "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS, "layout": PAD_LAYOUTS,
            "setup_pads": PAD_SETUPS, "big_picture": BIG_PICTURES, "home_page": HOME_PAGES,
+           "launcher_updates": UPDATE_USES, "emulator_updates": UPDATE_USES,
            "guide_use": GUIDE_USES[1:]}
 
 OPENING_GROUPS = (GAMES, EMULATORS, STORES, APPS)
@@ -245,6 +250,10 @@ class Core(QObject):
         self.known_programs = set()
 
         self.console_hub = ConsoleHub(self)
+        self.launcher_update = LauncherUpdate(self)
+        self.emulator_updates = EmulatorUpdates(self)
+        self.update_check = QTimer(self, interval=UPDATE_CHECK)
+        self.update_check.timeout.connect(self._look_for_updates)
 
         self.repeat = QTimer(self)
         self.repeat.timeout.connect(self._repeat)
@@ -318,6 +327,30 @@ class Core(QObject):
         self._set_view(MENU)
         self._adopt_guide()
         self._release_guide()
+        if self.launcher_update.greet():
+            self._renew_startup()
+        self.update_check.start()
+        QTimer.singleShot(FIRST_UPDATE_CHECK, self._look_for_updates)
+
+    def _renew_startup(self):
+        try:
+            startup.apply(self.catalog.preferences)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def _look_for_updates(self):
+        if self.introducing or self.tracked or self.followed:
+            return
+        self.launcher_update.check()
+        self.emulator_updates.check()
+
+    @Property(QObject, constant=True)
+    def launcherUpdate(self):
+        return self.launcher_update
+
+    @Property(QObject, constant=True)
+    def emulatorUpdates(self):
+        return self.emulator_updates
 
     @Property(str, notify=viewChanged)
     def view(self):
@@ -1890,8 +1923,10 @@ class Core(QObject):
     @Slot(str, str, str)
     def launchGame(self, app_id, path, name):
         app = self.catalog.apps.get(app_id)
-        if not app:
-            return
+        if app and not self._update_holds(app, lambda: self._launch_game(app, path, name)):
+            self._launch_game(app, path, name)
+
+    def _launch_game(self, app, path, name):
         if not app.library and self.console_hub.supports(app):
             self.windows.activate(app.window_keys, lambda found: self._console_game_activated(app, path, name, found))
             return
@@ -2001,6 +2036,8 @@ class Core(QObject):
             "accountKey": bool(self.retro.draft_key),
             "skip_setup": preferences.skip_setup,
             "hasEmulatorGames": bool(self.catalog.emulators()),
+            "launcher_updates": preferences.launcher_updates,
+            "emulator_updates": preferences.emulator_updates,
             "favorites": self._favorite_names(),
             "emulatorCount": len(self.catalog.emulators()) if self.divides_games else 0,
             "hasRecompLauncher": any(app.id == RECOMP_LAUNCHER for app in self.catalog.libraries()),
@@ -2033,6 +2070,10 @@ class Core(QObject):
             if name == "layout":
                 self.pads.set_layout(self.catalog.preferences.layout)
                 self._setup_pads()
+            if name == "launcher_updates":
+                self.launcher_update.check()
+            if name == "emulator_updates":
+                self.emulator_updates.use_changed()
             if name == "guide_use":
                 self._release_guide()
             if name == "setup_pads":
@@ -2297,7 +2338,11 @@ class Core(QObject):
         if app.music:
             self.openMusic()
             return
-        self._launch_program(app)
+        if not self._update_holds(app, lambda: self._launch_program(app)):
+            self._launch_program(app)
+
+    def _update_holds(self, app, resume):
+        return self._plays_as_emulator(app) and not self.has_window(app) and self.emulator_updates.holds(app, resume)
 
     def _launch_program(self, app):
         self._use(app)
@@ -2356,6 +2401,7 @@ class Core(QObject):
 
     def _spawn(self, app, command=None, name=None, picture=None):
         self._show_loading(app, name or app.name, picture)
+        self.emulator_updates.quiet(app)
         try:
             self.loading_process = self._start_process(app, command, self._prepare_pad(app))
         except OSError as error:
@@ -2487,6 +2533,8 @@ class Core(QObject):
             self._leaving = True
             self.leavingChanged.emit()
             self._count_usage()
+            self.launcher_update.close()
+            self.emulator_updates.close()
             self.streaming.close()
             self.music.close()
             QTimer.singleShot(LEAVE_DURATION, request.emit)

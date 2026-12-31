@@ -46,11 +46,17 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 
 [Run]
 Filename: "{app}\SofaDeck.exe"; Description: "{cm:LaunchProgram,SofaDeck}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SofaDeck.exe"; Flags: nowait; Check: DeveReabrir
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM SofaDeck.exe"; Flags: runhidden; RunOnceId: "FecharSofaDeck"
 
 [Code]
+function DeveReabrir: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:reabrir|0}') = '1');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Resultado: Integer;

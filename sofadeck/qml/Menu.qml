@@ -98,7 +98,36 @@ Item {
     readonly property string identifiedPad: core.settings.detectedPad
         ? layoutNames[core.settings.layout === "automatico" ? core.settings.detectedPad.replace("sony", "playstation") : core.settings.layout] : ""
     readonly property var setupNames: ({ sim: "Sim, configurar em todos", nao: "Não, eu mesmo configuro" })
-    readonly property var emulatorItems: [searchRow("emuladores")].concat(core.settings.emulatorCount ? [{
+    readonly property var updateNames: ({ perguntar: "Perguntar", sim: "Atualizar sem perguntar", nao: "Não verificar" })
+    readonly property string launcherUpdateUse: updateNames[core.settings.launcher_updates]
+    readonly property var launcherUpdateItems: [
+        {
+            name: "Atualizações do SofaDeck", title: "Atualizações do SofaDeck", icon: "system-software-update",
+            url: "Perguntar ao abrir, atualizar sem perguntar ou não verificar",
+            value: launcherUpdateUse,
+            run: () => chooseNamed("Atualizações do SofaDeck", "launcher_updates", updateNames)
+        },
+        {
+            name: "Procurar atualização agora", title: "Procurar atualização agora", icon: "system-software-update",
+            url: core.launcherUpdate.view.checked ? "Última verificação " + core.launcherUpdate.view.checked : "Ainda não verificado",
+            value: core.launcherUpdate.view.version ? "Versão " + core.launcherUpdate.view.version : "Sem versão",
+            run: () => core.launcherUpdate.look()
+        }
+    ].concat(core.launcherUpdate.view.version ? [{
+        name: "O que mudou nesta versão", title: "O que mudou nesta versão", icon: "system-software-update",
+        url: "Lista de novidades da versão instalada",
+        run: () => core.launcherUpdate.showNews()
+    }] : [])
+    readonly property var emulatorUpdateItems: core.settings.emulatorCount ? [{
+        name: "Atualizações dos emuladores", title: "Atualizações dos emuladores", icon: "system-software-update",
+        url: "O SofaDeck avisa, atualiza em segundo plano e avisa de novo quando ficar pronto",
+        value: updateNames[core.settings.emulator_updates],
+        run: () => chooseNamed("Atualizações dos emuladores", "emulator_updates", updateNames)
+    }] : []
+    readonly property var emulatorItems: showingSettings && sections[section] === emulatorSection
+        ? emulatorUpdateItems.concat(core.emulatorUpdates.emulators.map(emulator => updateRow(emulator, core.emulatorUpdates.states[emulator.id])))
+            .concat(emulatorSettings) : []
+    readonly property var emulatorSettings: [searchRow("emuladores")].concat(core.settings.emulatorCount ? [{
         name: "Emuladores favoritos", title: "Emuladores favoritos", icon: "input-gaming",
         url: core.settings.favorites.length ? core.settings.favorites.join(", ") : "Acesso rápido na lista Jogos, com até 4 emuladores",
         value: core.settings.favorites.length ? core.settings.favorites.length + " de 4" : "Escolher",
@@ -237,11 +266,11 @@ Item {
     readonly property var platforms: grouped ? [...new Set(sectionItems.map(game => game.console))] : []
     property string platformName: ""
     readonly property int platform: Math.max(0, platforms.indexOf(platformName))
-    readonly property bool covered: core.opening || consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible || favorites.visible
+    readonly property bool covered: core.opening || consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible || favorites.visible || updateBox.visible
     readonly property bool circular: showingHome || showingGames || (library !== null && library.playable > 0 && core.gameSections.length > 0)
     readonly property var items: library ? library.items : showingHome ? homeRows[row].items
         : showingSettings && sections[section] === padSection ? padItems : showingSettings && sections[section] === emulatorSection ? emulatorItems
-        : showingSettings ? settingsItems : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
+        : showingSettings ? launcherUpdateItems.concat(settingsItems) : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
     readonly property var selectedItem: items[Math.min(view.currentIndex, items.length - 1)] || null
     readonly property string selectedKey: selectedItem && selectedItem.key && !showingSettings ? selectedItem.key : ""
     readonly property bool compact: !showingSettings && !circular && !(library && library.playable) && items.length > 14
@@ -294,6 +323,10 @@ Item {
             musicPanel.act(name)
             return
         }
+        if (updateBox.visible) {
+            updateBox.act(name)
+            return
+        }
         if (favorites.visible) {
             favorites.act(name)
             return
@@ -334,6 +367,7 @@ Item {
     function reset() {
         choice.close()
         favorites.visible = false
+        updateBox.close()
         guide.visible = false
         musicPanel.visible = false
         coverOffer.visible = false
@@ -658,6 +692,26 @@ Item {
             name: search.title, title: search.title, icon: "input-gaming", url: search.url,
             value: listed ? listed + " na lista" : "Procurar", run: () => offerSearch(kind)
         }
+    }
+
+    function updateRow(emulator, state) {
+        const working = state.state === "baixando" || state.state === "esperando"
+        return {
+            name: "Atualizar o " + emulator.name, title: emulator.name, icon: emulator.icon,
+            url: working ? "Baixando a " + state.new + " em segundo plano" : (state.have.startsWith("versão") ? "V" + state.have.slice(1) : "Versão " + state.have),
+            value: state.state === "baixando" ? state.percent + "%" : state.state === "esperando" ? "Trocando os arquivos" : state.state === "nova" ? "Atualizar" : "Atualizado",
+            fresh: working || state.state === "nova",
+            run: () => working ? updateBox.open("andamento", emulator.id) : state.state === "nova" ? updateBox.open("disponivel", emulator.id)
+                : core.emulatorUpdates.look(emulator.id)
+        }
+    }
+
+    function showNews(news) {
+        choice.open("O que mudou na versão " + core.launcherUpdate.view.version, news.length ? "" : "Não consegui buscar a lista agora",
+            news.length ? news.map(entry => ({
+                title: entry.title, url: entry.items[0] || "",
+                run: () => choice.open(entry.title, entry.items.map(item => "• " + item).join("\n"), [{ title: "Voltar", run: () => showNews(news) }])
+            })) : [{ title: "Voltar", run: () => {} }])
     }
 
     function chooseNamed(title, setting, names) {
@@ -1155,6 +1209,7 @@ Item {
                 icon: cell.modelData.icon
                 cover: cell.modelData.cover || ""
                 active: cell.active
+                update: core.emulatorUpdates.states[cell.modelData.id] || null
                 onClicked: {
                     grid.currentIndex = cell.index
                     menu.open(cell.index)
@@ -1227,6 +1282,39 @@ Item {
     Choice {
         id: choice
         anchors.fill: parent
+    }
+
+    UpdateBox {
+        id: updateBox
+        anchors.fill: parent
+    }
+
+    Timer {
+        interval: 400
+        running: menu.visible && !menu.covered && core.view === "menu" && core.launcherUpdate.view.phase !== ""
+        onTriggered: updateBox.open("launcher", "")
+    }
+
+    Timer {
+        interval: 400
+        running: menu.visible && !menu.covered && core.view === "menu" && core.emulatorUpdates.failure !== ""
+        onTriggered: updateBox.open("falha", core.emulatorUpdates.failure)
+    }
+
+    Connections {
+        target: core.emulatorUpdates
+
+        function onAsked(id, kind) {
+            updateBox.open(kind, id)
+        }
+    }
+
+    Connections {
+        target: core.launcherUpdate
+
+        function onNewsReady(news) {
+            menu.showNews(news)
+        }
     }
 
     FavoritePicker {

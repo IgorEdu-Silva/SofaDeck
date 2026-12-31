@@ -33,7 +33,7 @@ ListView {
             anchors { right: parent.right; rightMargin: 28 * Theme.unit; verticalCenter: parent.verticalCenter }
             text: line.entry.value || ""
             literal: !line.entry.keys
-            ink: line.active ? Theme.text : Theme.muted
+            ink: line.entry.fresh ? Theme.fresh : line.active ? Theme.text : Theme.muted
             letters: 26 * Theme.unit
             bare: true
         }

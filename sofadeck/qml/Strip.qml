@@ -40,6 +40,7 @@ ListView {
             icon: slot.modelData.icon
             cover: slot.modelData.cover || ""
             active: slot.active
+            update: core.emulatorUpdates.states[slot.modelData.id] || null
             onClicked: {
                 strip.currentIndex = slot.index
                 strip.opened(slot.index)

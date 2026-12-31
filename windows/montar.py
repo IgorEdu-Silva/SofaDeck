@@ -1,4 +1,6 @@
 import array
+import os
+import re
 import shutil
 import wave
 from pathlib import Path
@@ -29,6 +31,12 @@ def write_icon(source, target):
     del application
 
 
+def write_version(target):
+    version = re.fullmatch(r"v?(\d+(?:\.\d+)*)", os.environ.get("TAG", ""))
+    if version:
+        target.write_text(version.group(1), encoding="utf-8")
+
+
 def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     shutil.copytree(SOURCE, BUILD / "sofadeck", ignore=UNUSED)
@@ -36,6 +44,7 @@ def main():
     shutil.copytree(HERE / "evdev", BUILD / "evdev", ignore=UNUSED)
     for sound in (BUILD / "sofadeck" / "sons").glob("*.wav"):
         soften(sound)
+    write_version(BUILD / "sofadeck" / "versao.txt")
     write_icon(BUILD / "sofadeck" / "sofadeck.svg", BUILD / "sofadeck.ico")
 
 

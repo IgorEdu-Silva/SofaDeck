@@ -11,6 +11,7 @@ OPENINGS = ("um_de_cada", "sorteio", "desligada")
 PAD_SETUPS = ("sim", "nao")
 BIG_PICTURES = ("sim", "nao")
 HOME_PAGES = ("sim", "nao")
+UPDATE_USES = ("perguntar", "sim", "nao")
 GUIDE_OPENS, GUIDE_OPENS_AND_CLOSES = "abrir", "abrir_e_fechar"
 GUIDE_USES = ("", GUIDE_OPENS, GUIDE_OPENS_AND_CLOSES, "nao")
 PAD_LAYOUTS = ("automatico", "xbox", "playstation", "nintendo")
@@ -60,6 +61,8 @@ class Preferences:
         self.home_page = self._one_of(data, "pagina_inicial", HOME_PAGES)
         quick = data.get("emuladores_no_menu_dos_jogos")
         self.quick_emulators = [str(item) for item in quick] if isinstance(quick, list) else None
+        self.launcher_updates = self._one_of(data, "atualizacoes_do_sofadeck", UPDATE_USES)
+        self.emulator_updates = self._one_of(data, "atualizacoes_dos_emuladores", UPDATE_USES)
         self.automatic_favorites = [str(item) for item in self._typed(data, "emuladores_favoritos_automaticos", list)]
         self.introduced = self._typed(data, "apresentacao_vista", bool)
         self.list_games = self._typed(data, "jogos_dos_emuladores_na_lista", bool)
@@ -138,6 +141,8 @@ class Preferences:
             "botao_central": self.guide_use,
             "pagina_inicial": self.home_page,
             "emuladores_no_menu_dos_jogos": self.quick_emulators,
+            "atualizacoes_do_sofadeck": self.launcher_updates,
+            "atualizacoes_dos_emuladores": self.emulator_updates,
             "emuladores_favoritos_automaticos": self.automatic_favorites,
             "apresentacao_vista": self.introduced,
             "jogos_dos_emuladores_na_lista": self.list_games,
