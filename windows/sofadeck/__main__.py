@@ -26,6 +26,7 @@ from .streaming.hub import StreamingHub
 from .streaming.images import ImageNetwork
 from .streaming.posters import PosterProvider
 from .thumbnails import ThumbnailProvider
+from .tray import Tray
 from .usage import Usage
 from .virtual_input import VirtualInput
 from .windows import Windows
@@ -75,6 +76,7 @@ def main():
     core.interface = engine.rootObjects()[0]
     win32.forget_library_folder()
 
+    core.tray = Tray(core)
     pads.start()
     windows.start()
     windows.minimize_all()
@@ -86,6 +88,7 @@ def main():
     heartbeat.start()
 
     code = app.exec()
+    core.tray.close()
     streaming.close()
     music.close()
     if code != RESTART:

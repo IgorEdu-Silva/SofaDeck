@@ -5,6 +5,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 NINTENDO = 0x057E
 SONY = 0x054C
+MICROSOFT = 0x045E
 FAMILY_TYPES = {
     sdl2.SDL_CONTROLLER_TYPE_PS3: "sony", sdl2.SDL_CONTROLLER_TYPE_PS4: "sony", sdl2.SDL_CONTROLLER_TYPE_PS5: "sony",
     sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: "nintendo", sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: "nintendo",
@@ -87,6 +88,7 @@ class Pad(QObject):
         product = sdl2.SDL_GameControllerGetProduct(self.controller) if vendor == SONY else None
         kind = sdl2.SDL_GameControllerGetType(self.controller)
         self.product = product
+        self.official = vendor in (SONY, MICROSOFT)
         self.detected = {NINTENDO: "nintendo", SONY: "sony"}.get(vendor) or FAMILY_TYPES.get(kind, "xbox")
         self.use_layout(layout)
 

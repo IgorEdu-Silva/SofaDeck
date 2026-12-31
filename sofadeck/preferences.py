@@ -11,6 +11,8 @@ OPENINGS = ("um_de_cada", "sorteio", "desligada")
 PAD_SETUPS = ("sim", "nao")
 BIG_PICTURES = ("sim", "nao")
 HOME_PAGES = ("sim", "nao")
+GUIDE_OPENS, GUIDE_OPENS_AND_CLOSES = "abrir", "abrir_e_fechar"
+GUIDE_USES = ("", GUIDE_OPENS, GUIDE_OPENS_AND_CLOSES, "nao")
 PAD_LAYOUTS = ("automatico", "xbox", "playstation", "nintendo")
 SIZES = {"pequeno": 0.85, "normal": 1.0, "grande": 1.12}
 MODE_SHORTCUT = ["select", "start"]
@@ -54,6 +56,7 @@ class Preferences:
         self.layout = self._one_of(data, "layout_do_controle", PAD_LAYOUTS)
         self.setup_pads = self._one_of(data, "configurar_controle_nos_emuladores", PAD_SETUPS)
         self.big_picture = self._one_of(data, "big_picture_nos_emuladores", BIG_PICTURES)
+        self.guide_use = self._one_of(data, "botao_central", GUIDE_USES)
         self.home_page = self._one_of(data, "pagina_inicial", HOME_PAGES)
         quick = data.get("emuladores_no_menu_dos_jogos")
         self.quick_emulators = [str(item) for item in quick] if isinstance(quick, list) else None
@@ -88,6 +91,10 @@ class Preferences:
     def _one_of(data, key, options, default=None):
         value = data.get(key)
         return value if value in options else default or options[0]
+
+    @property
+    def guide_opens(self):
+        return self.guide_use in (GUIDE_OPENS, GUIDE_OPENS_AND_CLOSES)
 
     def pinned(self, key):
         return any(pin["chave"] == key for pin in self.pins)
@@ -128,6 +135,7 @@ class Preferences:
             "layout_do_controle": self.layout,
             "configurar_controle_nos_emuladores": self.setup_pads,
             "big_picture_nos_emuladores": self.big_picture,
+            "botao_central": self.guide_use,
             "pagina_inicial": self.home_page,
             "emuladores_no_menu_dos_jogos": self.quick_emulators,
             "emuladores_favoritos_automaticos": self.automatic_favorites,

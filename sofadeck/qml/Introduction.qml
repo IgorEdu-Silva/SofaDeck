@@ -7,6 +7,12 @@ Item {
     property int page: 0
     readonly property bool last: page === pages.length - 1
     readonly property var labels: core.labels
+    property string guideUse: "abrir"
+    readonly property var guideUses: [
+        { value: "abrir", title: "Abrir o SofaDeck" },
+        { value: "abrir_e_fechar", title: "Abrir e, segurando 3 segundos, fechar" },
+        { value: "nao", title: "Não usar" }
+    ]
     readonly property var pages: [
         {
             visual: emblem,
@@ -51,6 +57,13 @@ Item {
             title: "Atalhos prontos para usar",
             text: "Eles já vêm escolhidos. Para trocar ou ver todos os comandos, abra Configurações e escolha a seção Controle."
         },
+        ...(core.settings.officialPad ? [{
+            visual: guideQuestion,
+            asks: "guide_use",
+            title: "Deseja usar o botão " + labels.guide + "?",
+            text: "Seu controle foi identificado. Este botão abre o SofaDeck mesmo com ele fechado. "
+                + core.settings.guideRivals + (core.settings.guideRivals.includes(" e ") ? " deixam" : " deixa") + " de responder a ele."
+        }] : []),
         {
             visual: guideButton,
             title: "Volte quando quiser",
@@ -75,7 +88,7 @@ Item {
         case "down":
             choose(name === "up" ? -1 : 1)
             break
-        case "start": core.finishIntroduction(); break
+        case "start": finish(); break
         }
     }
 
@@ -83,12 +96,22 @@ Item {
         if (!last)
             turn(page + 1)
         else if (finishing)
-            core.finishIntroduction()
+            finish()
     }
 
     function choose(amount) {
         if (pages[page].asks === "home_page")
             core.choose("home_page", amount < 0 ? "sim" : "nao")
+        if (pages[page].asks !== "guide_use")
+            return
+        const position = guideUses.findIndex(use => use.value === guideUse) + amount
+        guideUse = guideUses[Math.max(0, Math.min(guideUses.length - 1, position))].value
+    }
+
+    function finish() {
+        if (core.settings.officialPad)
+            core.choose("guide_use", guideUse)
+        core.finishIntroduction()
     }
 
     function turn(position) {
@@ -200,7 +223,7 @@ Item {
             strong: true
             key: introduction.last ? introduction.labels.confirm : introduction.labels.start
             label: introduction.last ? "Começar" : "Pular"
-            onClicked: core.finishIntroduction()
+            onClicked: introduction.finish()
         }
     }
 
@@ -341,6 +364,36 @@ Item {
     }
 
     Component {
+        id: guideQuestion
+
+        Row {
+            spacing: 60 * Theme.unit
+
+            KeyCap {
+                anchors.verticalCenter: parent.verticalCenter
+                text: introduction.labels.guide
+                size: 220 * Theme.unit
+            }
+
+            Column {
+                spacing: 20 * Theme.unit
+
+                Repeater {
+                    model: introduction.guideUses
+
+                    Answer {
+                        required property var modelData
+
+                        title: modelData.title
+                        chosen: introduction.guideUse === modelData.value
+                        onClicked: introduction.guideUse = modelData.value
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
         id: media
 
         Row {
@@ -417,7 +470,7 @@ Item {
             spacing: 26 * Theme.unit
 
             Command { width: 1000 * Theme.unit; key: core.settings.modeShortcut; label: "Trocar entre controle e mouse" }
-            Command { width: 1000 * Theme.unit; visible: key !== ""; key: core.settings.closeShortcut; label: "Segure 1 segundo para fechar o programa" }
+            Command { width: 1000 * Theme.unit; visible: key !== ""; key: core.settings.closeShortcut; label: "Segure 1 segundo para forçar o fechamento" }
             Command { width: 1000 * Theme.unit; key: introduction.labels.select + " + " + introduction.labels.west; label: "Tela cheia nos sites" }
             Command { width: 1000 * Theme.unit; visible: key !== ""; key: core.settings.shortcut; label: "Abrir o SofaDeck de qualquer tela" }
         }

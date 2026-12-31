@@ -4,7 +4,7 @@ import winreg
 
 from . import instance
 
-SETTINGS = {"open_at_login", "open_on_connect", "shortcut"}
+SETTINGS = {"open_at_login", "open_on_connect", "shortcut", "guide_use"}
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAM = "SofaDeck"
 WATCHER = "SofaDeck Controle"
@@ -43,7 +43,7 @@ def set_watcher(enabled):
 
 def apply(preferences):
     set_entry(PROGRAM, command() if preferences.open_at_login else None)
-    set_watcher(preferences.open_on_connect or bool(preferences.shortcut))
+    set_watcher(preferences.open_on_connect or bool(preferences.shortcut) or preferences.guide_opens)
 
 
 def open_detached():

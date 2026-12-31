@@ -5,9 +5,10 @@ import org.kde.layershell as LayerShell
 Window {
     id: root
 
-    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": streaming.view.television ? television : catalogue, "musica": songs, "console": emulator, "pausa": gamePause })
+    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": streaming.view.television ? television : catalogue, "musica": songs, "console": emulator, "pausa": gamePause, "fechar": closeQuestion })
     readonly property bool open: core.view !== "" && !core.leaving
     property string shownView: "menu"
+    property string askedOver: ""
     property bool moving: false
 
     component Page: Item {
@@ -63,7 +64,12 @@ Window {
             const previous = root.shownView
             if (core.view !== "")
                 root.shownView = core.view
-            if (core.view === "carregando")
+            if (previous === "fechar" && core.view === root.askedOver)
+                return
+            if (core.view === "fechar") {
+                root.askedOver = core.closeQuestion.overGame ? "" : previous
+                closeQuestion.reset()
+            } else if (core.view === "carregando")
                 loading.start()
             else if (core.view === "teclado")
                 keyboard.reset()
@@ -122,7 +128,7 @@ Window {
         Rectangle {
             anchors.fill: parent
             color: Theme.background
-            opacity: root.shownView === "pausa" ? 0 : root.shownView === "teclado" ? 0.9 : 1
+            opacity: root.shownView === "pausa" || (root.shownView === "fechar" && core.closeQuestion.overGame) ? 0 : root.shownView === "teclado" ? 0.9 : 1
         }
 
         Item {
@@ -142,6 +148,7 @@ Window {
             Page { current: root.shownView === "musica"; Music { id: songs; anchors.fill: parent } }
             Page { current: root.shownView === "console"; Console { id: emulator; anchors.fill: parent } }
             Page { current: root.shownView === "pausa"; ConsolePause { id: gamePause; anchors.fill: parent } }
+            Page { current: root.shownView === "fechar"; CloseQuestion { id: closeQuestion; anchors.fill: parent } }
             Page { current: root.shownView === "teclado"; Keyboard { id: keyboard; anchors.fill: parent } }
             Page {
                 id: loadingPage
@@ -169,7 +176,7 @@ Window {
 
     Window {
         transientParent: null
-        visible: !root.moving
+        visible: !root.moving && (!core.inTray || backdrop.opacity > 0)
         color: "transparent"
         width: Screen.width
         height: Screen.height
@@ -184,9 +191,10 @@ Window {
         LayerShell.Window.activateOnShow: false
 
         Rectangle {
+            id: backdrop
             anchors.fill: parent
             color: Theme.base
-            opacity: core.leaving ? 0 : 1
+            opacity: core.leaving || core.inTray ? 0 : 1
 
             Behavior on opacity { NumberAnimation { duration: 320 } }
         }

@@ -6,7 +6,7 @@ Item {
     readonly property string systemGroup: "Sistema"
     readonly property string taskbarGroup: "Barra de tarefas"
     readonly property var systemItems: [
-        { name: "Sair do SofaDeck", icon: "application-exit", run: () => core.quit() },
+        { name: "Sair do SofaDeck", icon: "application-exit", run: () => askToLeave() },
         { name: "Reiniciar o SofaDeck", icon: "view-refresh", run: () => core.restart() },
         { name: "Reiniciar o sistema", icon: "system-reboot", run: () => confirmPower("reiniciar", "Reiniciar o sistema?") },
         { name: "Desligar o sistema", icon: "system-shutdown", run: () => confirmPower("desligar", "Desligar o sistema?") }
@@ -167,9 +167,16 @@ Item {
             value: core.settings.shortcut || "Nenhum", keys: true,
             run: () => changeShortcut()
         },
+        ...(core.settings.officialPad || core.settings.guide_use ? [{
+            name: "Botão central do controle", title: "Botão central do controle", icon: "input-gaming",
+            url: core.settings.guideWaits ? "Feche a Steam uma vez para ela deixar de responder a este botão"
+                : "O " + core.labels.guide + ". " + core.settings.guideRivals + (core.settings.guideRivals.includes(" e ") ? " deixam" : " deixa") + " de responder a ele",
+            value: guideNames[core.settings.guide_use] || "Não usar",
+            run: () => chooseNamed("Usar o botão " + core.labels.guide + " para", "guide_use", guideNames)
+        }] : []),
         {
             name: "Botões que fecham o programa aberto", title: "Botões que fecham o programa aberto", icon: "preferences-system",
-            url: "Segure por 1 segundo para fechar e voltar ao SofaDeck",
+            url: "Segure por 1 segundo. O SofaDeck pergunta antes de forçar o fechamento",
             value: core.settings.closeShortcut || "Nenhum", keys: true,
             run: () => changeCloseShortcut()
         },
@@ -195,6 +202,7 @@ Item {
             run: () => guide.open(2)
         }
     ]
+    readonly property var guideNames: ({ abrir: "Abrir o SofaDeck", abrir_e_fechar: "Abrir e, segurando 3 segundos, fechar", nao: "Não usar" })
     readonly property var sortNames: ({ nome: "A–Z", mais_usados: "Mais usados", recentes: "Usados por último" })
     readonly property var emulatorSortNames: ({ agrupado: "Agrupar por console", nome: "Por nome, A–Z", console: "Por console, A–Z" })
     readonly property string emulatorSort: core.settings.emulator_sort
@@ -393,6 +401,17 @@ Item {
             openLibrary(item, position)
         else
             core.launch(item.id)
+    }
+
+    function askToLeave() {
+        if (!core.canStayInTray()) {
+            core.quit()
+            return
+        }
+        choice.open("Fechar o SofaDeck", "", [
+            { title: "Fechar para a bandeja", url: "Continua aberto ao lado do relógio e volta na hora", run: () => core.closeToTray() },
+            { title: "Fechar por completo", url: "Encerra o SofaDeck", run: () => core.quit() }
+        ])
     }
 
     function reportBugs() {

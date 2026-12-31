@@ -10,7 +10,7 @@ from evdev import ecodes as e
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
-from . import artwork, controls, pcsx2, power, recomp, scanner, search, startup
+from . import artwork, controls, pcsx2, power, recomp, rivals, scanner, search, startup
 from .achievements import KEY_PAGE, SYSTEMS
 from .bugs import BugSender
 from .button_symbols import symbols
@@ -24,7 +24,7 @@ from .paths import PACKAGE
 from .scan import ProgramSearch, subfolders
 from .showcase import RETRO, Showcase
 from .preferences import (
-    BIG_PICTURES, COVERS, EMULATOR_SORTS, FILTERS, HOME_PAGES, MODE_SHORTCUT, OPENINGS,
+    BIG_PICTURES, COVERS, EMULATOR_SORTS, FILTERS, GUIDE_OPENS, GUIDE_OPENS_AND_CLOSES, GUIDE_USES, HOME_PAGES, MODE_SHORTCUT, OPENINGS,
     PAD_LAYOUTS, PAD_SETUPS, PS2_MENU_SHORTCUT, SIZES, SORTS,
 )
 from .screens import Screens
@@ -39,6 +39,8 @@ LOADING = "carregando"
 STREAMING = "streaming"
 MUSIC = "musica"
 CONSOLE = "console"
+CLOSING = "fechar"
+GUIDE_HOLD = 3000
 WINE_SETUP = "wineboot.exe"
 PAUSE = "pausa"
 MUSIC_START_LIMIT = 60
@@ -89,7 +91,8 @@ FAVORITES_CARD = {
 }
 CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "opening": OPENINGS, "stick": (True, False),
            "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS, "layout": PAD_LAYOUTS,
-           "setup_pads": PAD_SETUPS, "big_picture": BIG_PICTURES, "home_page": HOME_PAGES}
+           "setup_pads": PAD_SETUPS, "big_picture": BIG_PICTURES, "home_page": HOME_PAGES,
+           "guide_use": GUIDE_USES[1:]}
 
 OPENING_GROUPS = (GAMES, EMULATORS, STORES, APPS)
 OPENING_LIMIT = 4
@@ -135,6 +138,7 @@ class Core(QObject):
     stateChanged = Signal()
     groupsChanged = Signal()
     leavingChanged = Signal()
+    trayChanged = Signal()
     settingsChanged = Signal()
     screenChanged = Signal()
     bugsChanged = Signal()
@@ -175,6 +179,8 @@ class Core(QObject):
         self._keyboard = {"title": "", "submits": True, "text": ""}
         self._open_windows = []
         self._leaving = False
+        self.tray = None
+        self._in_tray = False
         self._opening = catalog.preferences.opening != "desligada"
         self._loading = {}
         self._loading_help = False
@@ -268,7 +274,12 @@ class Core(QObject):
         self.opened_windows = set()
         self.closing = {}
         self.close_hold = QTimer(self, interval=CLOSE_HOLD, singleShot=True)
-        self.close_hold.timeout.connect(self.close_opened)
+        self.close_hold.timeout.connect(self._ask_to_close)
+        self.guide_hold = QTimer(self, interval=GUIDE_HOLD, singleShot=True)
+        self.guide_hold.timeout.connect(self.quit)
+        self.rivals_waiting = False
+        self.close_over = HIDDEN
+        self._close_question = {"name": "", "icon": "", "overGame": False}
         self.close_check = QTimer(self, interval=CLOSE_CHECK)
         self.close_check.timeout.connect(self._check_closing)
         self.capture_limit = QTimer(self, interval=CAPTURE_LIMIT, singleShot=True)
@@ -305,6 +316,8 @@ class Core(QObject):
         self.frame.start()
         self.usage_tick.start()
         self._set_view(MENU)
+        self._adopt_guide()
+        self._release_guide()
 
     @Property(str, notify=viewChanged)
     def view(self):
@@ -799,7 +812,7 @@ class Core(QObject):
             self.usage.add(self.streaming_app.id, time.monotonic() - self.playing_since)
             self.usage.save()
             self.playing_since = None
-        if self._view in (HIDDEN, LOADING) and self.streaming.service and not self._leaving:
+        if self._view in (HIDDEN, LOADING, CLOSING) and self.streaming.service and not self._leaving:
             self._set_view(STREAMING)
 
     def _sign_in_started(self, title):
@@ -1390,6 +1403,8 @@ class Core(QObject):
             pad.press_guide()
 
     def _set_view(self, view):
+        if view != HIDDEN and self._in_tray:
+            self._leave_tray()
         if view == MENU and self._view != MENU:
             self.catalog.reload()
             self._fill_shelves()
@@ -1417,7 +1432,24 @@ class Core(QObject):
     def _pads_changed(self):
         self._stop_repeat()
         self.output.release_all()
+        self.guide_hold.stop()
         self._sync()
+        self.settingsChanged.emit()
+        self._adopt_guide()
+
+    def _official_pad(self):
+        return any(pad.official for pad in self.pads.pads)
+
+    def _adopt_guide(self):
+        preferences = self.catalog.preferences
+        if self.introducing or preferences.guide_use or not self._official_pad():
+            return
+        if self._change_setting("guide_use", GUIDE_OPENS, quiet=True):
+            self._release_guide()
+            self.hint.emit("input-gaming", f"{self._button_text(['guide'])} agora abre o SofaDeck", "Mude em Configurações, na seção Controle")
+
+    def _release_guide(self):
+        self.rivals_waiting = not rivals.sync(self.catalog.preferences.guide_opens)
         self.settingsChanged.emit()
 
     def _pressed(self, name):
@@ -1426,15 +1458,15 @@ class Core(QObject):
                 self.captured.append(name)
                 self.captureChanged.emit()
             return
-        self._watch_close(name)
-        if name == "guide" and self.streaming.signing_in and not self._view:
-            self.streaming.finish_sign_in()
-            return
         if name == "guide":
-            if self._owner() == "native" and self.current and self.current.native:
-                self.restore_guide = self.current.native.guide_toggles_mode
-            self.toggle_menu()
+            if self._guide_may_close():
+                self.guide_hold.start()
+            else:
+                self._use_guide()
             return
+        if self._in_tray:
+            return
+        self._watch_close(name)
         toggle = set(self.catalog.preferences.mode_shortcut)
         if name in toggle and toggle <= self.pads.held():
             if self.toggle_armed and not self._view:
@@ -1448,6 +1480,21 @@ class Core(QObject):
             self.ps2_menu.start()
             return
         self._route(name)
+
+    def _guide_may_close(self):
+        pad = self.pads.current()
+        return self.catalog.preferences.guide_use == GUIDE_OPENS_AND_CLOSES and bool(pad) and pad.official
+
+    def _use_guide(self):
+        if self._in_tray:
+            self.show_menu()
+            return
+        if self.streaming.signing_in and not self._view:
+            self.streaming.finish_sign_in()
+            return
+        if self._owner() == "native" and self.current and self.current.native:
+            self.restore_guide = self.current.native.guide_toggles_mode
+        self.toggle_menu()
 
     def _site_on_screen(self):
         playing = self.streaming.player and not self.streaming.service.local
@@ -1509,16 +1556,37 @@ class Core(QObject):
         if name in wanted and wanted <= self.pads.held():
             self.close_hold.start()
 
-    def close_opened(self):
-        self._stop_repeat()
+    @Property("QVariantMap", notify=viewChanged)
+    def closeQuestion(self):
+        return self._close_question
+
+    def _ask_to_close(self):
+        if self._view == CLOSING:
+            return
         if self.streaming.signing_in:
             self.streaming.finish_sign_in()
             return
-        if self.streaming.player:
-            self.streaming.stop_player()
-            if self._view == MENU:
-                self._set_view(STREAMING)
+        app = self.streaming_app if self.streaming.player else self._open_program()[0]
+        if not app:
+            self._warn("Nenhum programa aberto pelo SofaDeck")
             return
+        self.close_over = self._view
+        self._close_question = {"name": app.name, "icon": app.icon, "overGame": self._view == HIDDEN}
+        self.loading_check.stop()
+        self._set_view(CLOSING)
+
+    @Slot()
+    def cancelClose(self):
+        self._set_view(self.close_over)
+        if self.close_over == LOADING:
+            self.loading_check.start()
+
+    @Slot()
+    def confirmClose(self):
+        self._set_view(self.close_over)
+        self.close_opened(insist=True)
+
+    def _open_program(self):
         loading = self._view == LOADING
         app = self.loading_app if loading else self.opened_app
         windows = [
@@ -1526,7 +1594,17 @@ class Core(QObject):
             if (loading and self._is_fresh(window)) or window["id"] in self.opened_windows or self._belongs(window, app)
         ]
         process = self.loading_process if loading else None
-        if not app or not (windows or process):
+        return (app if windows or process else None), windows, process
+
+    def close_opened(self, insist=False):
+        self._stop_repeat()
+        if self.streaming.player:
+            self.streaming.stop_player()
+            if self._view == MENU:
+                self._set_view(STREAMING)
+            return
+        app, windows, process = self._open_program()
+        if not app:
             self._warn("Nenhum programa aberto pelo SofaDeck")
             return
         self.repeat_check.stop()
@@ -1535,18 +1613,19 @@ class Core(QObject):
         self._count_usage()
         self.launch_key = None
         self.returned_at = None
-        self._start_closing(windows, app.name, app.icon, process, True)
+        self._start_closing(windows, app.name, app.icon, process, True, insist)
         self.windows.close_all([window["id"] for window in windows])
         self._signal_group(process, signal.SIGTERM)
         self.current = None
         self.foreign_title = ""
         self._set_view(self._view_after(app))
 
-    def _start_closing(self, windows, name, icon, process=None, announced=False):
+    def _start_closing(self, windows, name, icon, process=None, announced=False, insist=False):
         self.closing = {
             "windows": {window["id"] for window in windows}, "pids": {window["pid"] for window in windows},
             "known": {window["id"] for window in self.window_details}, "process": process,
             "since": time.monotonic(), "name": name, "icon": icon, "announced": announced, "forced": False,
+            "insist": insist,
         }
         self.close_check.start()
 
@@ -1587,6 +1666,8 @@ class Core(QObject):
         if self.closing["forced"]:
             self.close_check.stop()
             self._warn("Não foi possível fechar", self.closing["name"])
+        elif self.closing["insist"] and (running or self._closable_pids()):
+            self.forceClose()
         elif self._view == HIDDEN or not (running or self._closable_pids()):
             self.close_check.stop()
         elif self._view in (MENU, CONSOLE):
@@ -1636,6 +1717,9 @@ class Core(QObject):
             if self.captured and not self.pads.held():
                 self._finish_capture()
             return
+        if name == "guide" and self.guide_hold.isActive():
+            self.guide_hold.stop()
+            self._use_guide()
         if name in self.catalog.preferences.close_shortcut:
             self.close_hold.stop()
         if name in self.repeating:
@@ -1895,6 +1979,10 @@ class Core(QObject):
             "setup_pads": preferences.setup_pads,
             "big_picture": preferences.big_picture,
             "home_page": preferences.home_page,
+            "guide_use": preferences.guide_use,
+            "officialPad": self._official_pad(),
+            "guideRivals": rivals.NAMES,
+            "guideWaits": self.rivals_waiting,
             "consoles": self.console_hub.configurable(self.catalog.apps.values()),
             "detectedPad": self.pads.current().detected if self.pads.current() else "",
             "sort": preferences.sort,
@@ -1945,6 +2033,8 @@ class Core(QObject):
             if name == "layout":
                 self.pads.set_layout(self.catalog.preferences.layout)
                 self._setup_pads()
+            if name == "guide_use":
+                self._release_guide()
             if name == "setup_pads":
                 self._setup_pads(announced=True)
             if name == "skip_setup" and not value:
@@ -2010,7 +2100,7 @@ class Core(QObject):
         self._change_setting("monitor", name)
         self.restart()
 
-    def _change_setting(self, name, value):
+    def _change_setting(self, name, value, quiet=False):
         preferences = self.catalog.preferences
         previous = getattr(preferences, name)
         setattr(preferences, name, value)
@@ -2020,12 +2110,14 @@ class Core(QObject):
                 startup.apply(preferences)
         except (OSError, subprocess.SubprocessError):
             setattr(preferences, name, previous)
-            self._warn("Não foi possível salvar a configuração")
+            if not quiet:
+                self._warn("Não foi possível salvar a configuração")
             try:
                 preferences.save()
             except OSError:
                 pass
         self.settingsChanged.emit()
+        return getattr(preferences, name) == value
 
     @Property("QVariantMap", notify=bugsChanged)
     def bugs(self):
@@ -2280,6 +2372,8 @@ class Core(QObject):
             self.restore_guide = False
 
     def _window_activated(self, desktop_file, window_class, caption, normal, fullscreen):
+        if self._in_tray:
+            return
         if not normal:
             self.nothing_active = not desktop_file and not window_class
             self.empty_desktop.start()
@@ -2320,6 +2414,8 @@ class Core(QObject):
             self._announce_mode()
 
     def _desktop_is_empty(self):
+        if self._in_tray:
+            return
         if not self.nothing_active and any(not window["minimized"] for window in self.window_details):
             return
         if self.streaming.player or self.streaming.signing_in:
@@ -2357,6 +2453,34 @@ class Core(QObject):
     @Slot()
     def quit(self):
         self._leave(self.quitRequested)
+
+    @Property(bool, notify=trayChanged)
+    def inTray(self):
+        return self._in_tray
+
+    @Slot(result=bool)
+    def canStayInTray(self):
+        return bool(self.tray and self.tray.available())
+
+    @Slot()
+    def closeToTray(self):
+        self._count_usage()
+        self.streaming.close()
+        self._unfollow()
+        self.empty_desktop.stop()
+        self.current = None
+        self.foreign_title = ""
+        self.mode = PAD
+        self._in_tray = True
+        self.trayChanged.emit()
+        self._set_view(HIDDEN)
+        self.windows.restore_minimized()
+        self.hint.emit(str(PACKAGE / "sofadeck.svg"), "O SofaDeck continua aberto na bandeja", f"Aperte {self._button_text(['guide'])} para voltar")
+
+    def _leave_tray(self):
+        self._in_tray = False
+        self.trayChanged.emit()
+        self.windows.minimize_all()
 
     def _leave(self, request):
         if not self._leaving:

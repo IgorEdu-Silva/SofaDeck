@@ -3,7 +3,7 @@ import sys
 
 from .paths import CONFIG_HOME, PACKAGE
 
-SETTINGS = {"open_at_login", "open_on_connect", "shortcut"}
+SETTINGS = {"open_at_login", "open_on_connect", "shortcut", "guide_use"}
 AUTOSTART = CONFIG_HOME / "autostart/sofadeck.desktop"
 SERVICE = "sofadeck-controle.service"
 SERVICE_FILE = CONFIG_HOME / "systemd/user" / SERVICE
@@ -50,7 +50,8 @@ def set_watcher(enabled):
     if enabled:
         write(SERVICE_FILE, SERVICE_CONTENT)
         systemctl("daemon-reload")
-        systemctl("enable", "--now", SERVICE)
+        systemctl("enable", SERVICE)
+        systemctl("restart", SERVICE)
     elif SERVICE_FILE.exists():
         systemctl("disable", "--now", SERVICE)
         SERVICE_FILE.unlink()
@@ -59,7 +60,7 @@ def set_watcher(enabled):
 
 def apply(preferences):
     set_autostart(preferences.open_at_login)
-    set_watcher(preferences.open_on_connect or bool(preferences.shortcut))
+    set_watcher(preferences.open_on_connect or bool(preferences.shortcut) or preferences.guide_opens)
 
 
 def open_detached():

@@ -99,6 +99,10 @@ class Pad(QObject):
         self.notifier = QSocketNotifier(self.device.fd, QSocketNotifier.Type.Read, self)
         self.notifier.activated.connect(self._read)
 
+    @property
+    def official(self):
+        return self.device.info.vendor in (SONY, MICROSOFT)
+
     def _family(self):
         known = {NINTENDO: "nintendo", SONY: "sony", MICROSOFT: "xbox"}.get(self.device.info.vendor)
         name = self.device.name.lower()

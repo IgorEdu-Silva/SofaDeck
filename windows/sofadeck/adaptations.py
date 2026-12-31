@@ -1,7 +1,7 @@
 import re
 
 from . import (
-    artwork, catalog, core, eden, emulators, pad_profiles, portable, recomp, recomp_achievements, shadps4,
+    artwork, catalog, core, eden, emulators, game_bar, pad_profiles, portable, recomp, recomp_achievements, rivals, shadps4,
     steam_achievements, win32,
 )
 from .paths import CONFIG_HOME, DATA_HOME
@@ -34,6 +34,10 @@ def adapt():
         (home / "com.recomplauncher.app" for home in (DATA_HOME, CONFIG_HOME) if (home / "com.recomplauncher.app").is_dir()),
         recomp.HOME)
     recomp_achievements.FOLDER = recomp.HOME / "achievements"
+    rivals.NAMES = "A Steam e a Game Bar"
+    rivals.steam_folders = lambda: [folder for folder in [steam_folder()] if folder]
+    rivals.steam_is_running = lambda: win32.is_running("steam.exe")
+    rivals.OTHERS = [rivals.sync_steam, game_bar.sync]
     steam = steam_folder()
     if steam:
         artwork.STEAM_CACHE = steam / "appcache" / "librarycache"
