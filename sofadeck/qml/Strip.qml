@@ -4,7 +4,6 @@ ListView {
     id: strip
 
     property var items: []
-    property bool focused: true
     property real large: 228 * Theme.unit
     readonly property real small: large * 0.7
     readonly property real natural: count ? (count - 1) * (small + spacing) + large : 0
@@ -27,7 +26,7 @@ ListView {
 
         required property int index
         required property var modelData
-        readonly property bool active: ListView.isCurrentItem && strip.focused
+        readonly property bool active: ListView.isCurrentItem
 
         width: ListView.isCurrentItem ? strip.large : strip.small
         height: strip.height

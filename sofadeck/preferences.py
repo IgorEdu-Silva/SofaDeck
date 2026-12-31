@@ -10,6 +10,7 @@ COVERS = ("sim", "nao")
 OPENINGS = ("um_de_cada", "sorteio", "desligada")
 PAD_SETUPS = ("sim", "nao")
 BIG_PICTURES = ("sim", "nao")
+HOME_PAGES = ("sim", "nao")
 PAD_LAYOUTS = ("automatico", "xbox", "playstation", "nintendo")
 SIZES = {"pequeno": 0.85, "normal": 1.0, "grande": 1.12}
 MODE_SHORTCUT = ["select", "start"]
@@ -53,6 +54,10 @@ class Preferences:
         self.layout = self._one_of(data, "layout_do_controle", PAD_LAYOUTS)
         self.setup_pads = self._one_of(data, "configurar_controle_nos_emuladores", PAD_SETUPS)
         self.big_picture = self._one_of(data, "big_picture_nos_emuladores", BIG_PICTURES)
+        self.home_page = self._one_of(data, "pagina_inicial", HOME_PAGES)
+        quick = data.get("emuladores_no_menu_dos_jogos")
+        self.quick_emulators = [str(item) for item in quick] if isinstance(quick, list) else None
+        self.automatic_favorites = [str(item) for item in self._typed(data, "emuladores_favoritos_automaticos", list)]
         self.introduced = self._typed(data, "apresentacao_vista", bool)
         self.list_games = self._typed(data, "jogos_dos_emuladores_na_lista", bool)
         self.skip_setup = self._typed(data, "ir_direto_para_o_jogo", bool)
@@ -123,6 +128,9 @@ class Preferences:
             "layout_do_controle": self.layout,
             "configurar_controle_nos_emuladores": self.setup_pads,
             "big_picture_nos_emuladores": self.big_picture,
+            "pagina_inicial": self.home_page,
+            "emuladores_no_menu_dos_jogos": self.quick_emulators,
+            "emuladores_favoritos_automaticos": self.automatic_favorites,
             "apresentacao_vista": self.introduced,
             "jogos_dos_emuladores_na_lista": self.list_games,
             "ir_direto_para_o_jogo": self.skip_setup,

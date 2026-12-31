@@ -15,7 +15,7 @@ from .achievements import KEY_PAGE, SYSTEMS
 from .bugs import BugSender
 from .button_symbols import symbols
 from .catalog import (
-    APPS, CHOOSABLE, EMULATORS, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, STORES, Game, browser_app, console_name,
+    APPS, CATEGORY_ORDER, CHOOSABLE, EMULATED, EMULATORS, GAME_SECTIONS, GAMES, MOUSE, PAD, QUICK_LIMIT, RECOMP_LAUNCHER, STORES, Game, browser_app, console_name,
 )
 from .consoles.hub import ConsoleHub
 from .covers import CREDITS, Covers
@@ -24,7 +24,7 @@ from .paths import PACKAGE
 from .scan import ProgramSearch, subfolders
 from .showcase import RETRO, Showcase
 from .preferences import (
-    BIG_PICTURES, COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, OPENINGS,
+    BIG_PICTURES, COVERS, EMULATOR_SORTS, FILTERS, HOME_PAGES, MODE_SHORTCUT, OPENINGS,
     PAD_LAYOUTS, PAD_SETUPS, PS2_MENU_SHORTCUT, SIZES, SORTS,
 )
 from .screens import Screens
@@ -83,9 +83,13 @@ CLOSE_CHECK = 250
 CLOSE_LIMIT = 3
 
 SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"} | TRIGGERS, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
+FAVORITES_CARD = {
+    "favorites": True, "name": "Adicionar emuladores favoritos", "icon": "input-gaming", "category": GAMES, "library": False,
+    "detail": "Acesso rápido aos jogos deles", "section": EMULATED, "console": "", "cover": "", "hero": "", "achievements": "",
+}
 CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "opening": OPENINGS, "stick": (True, False),
            "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS, "layout": PAD_LAYOUTS,
-           "setup_pads": PAD_SETUPS, "big_picture": BIG_PICTURES}
+           "setup_pads": PAD_SETUPS, "big_picture": BIG_PICTURES, "home_page": HOME_PAGES}
 
 OPENING_GROUPS = (GAMES, EMULATORS, STORES, APPS)
 OPENING_LIMIT = 4
@@ -338,15 +342,19 @@ class Core(QObject):
         return {
             "id": game.app.id, "key": game.id, "name": game.name, "icon": game.app.icon, "path": game.path,
             "library": False, "category": GAMES, "cover": game.cover, "hero": game.hero, "detail": self.usage.text(game.id),
-            "section": game.section, "console": console_name(game.app),
+            "section": game.section, "console": self.catalog.shelf_name(game.app),
             "achievements": self._achievements_kind(game),
         }
 
     def _item(self, entry):
+        if entry is FAVORITES_CARD:
+            return entry
         return self._game_item(entry) if isinstance(entry, Game) else self._app_item(entry)
 
     @Property("QVariantList", notify=groupsChanged)
     def home(self):
+        if self.catalog.preferences.home_page == "nao":
+            return []
         pins = [(pin["chave"], pin["nome"]) for pin in self.catalog.preferences.pins]
         hidden = self.catalog.preferences.hidden_apps
         recent = [item for item in self.usage.recent() if item[0].partition("|")[0] not in hidden][:RECENT_LIMIT]
@@ -358,8 +366,16 @@ class Core(QObject):
     def groups(self):
         return [
             {"name": name, "apps": [self._item(app) for app in apps]}
-            for name, apps in self.catalog.groups(self.usage, sort_emulated=self.divides_games)
+            for name, apps in self._listed_groups()
         ]
+
+    def _listed_groups(self):
+        groups = self.catalog.groups(self.usage, sort_emulated=self.divides_games)
+        if not self.divides_games or not self.catalog.lacks_favorites():
+            return groups
+        found = dict(groups)
+        found[GAMES] = [*found.get(GAMES, []), FAVORITES_CARD]
+        return sorted(found.items(), key=lambda group: CATEGORY_ORDER.index(group[0]))
 
     @Property("QVariantList", constant=True)
     def gameSections(self):
@@ -368,7 +384,7 @@ class Core(QObject):
     @Slot(result=bool)
     def emulatorsShown(self):
         preferences = self.catalog.preferences
-        if self.introducing or preferences.grouping_announced or preferences.emulator_sort != "agrupado":
+        if self.introducing or preferences.grouping_announced or preferences.emulator_sort != "agrupado" or not self._quick_emulators():
             return False
         preferences.grouping_announced = True
         try:
@@ -384,6 +400,72 @@ class Core(QObject):
         if not self.divides_games or self.introducing:
             return
         self.recomp_covers.download(self.catalog.without_cover(recompiled=True))
+
+    def _quick_emulators(self):
+        return self.catalog.quick_emulators() if self.catalog.preferences.list_games else []
+
+    def _remember_favorites(self):
+        preferences = self.catalog.preferences
+        found = [app.id for app in self.catalog.quick_emulators()]
+        if preferences.quick_emulators is None and found and found != preferences.automatic_favorites:
+            preferences.automatic_favorites = found
+            self.save_preferences()
+
+    def _fill_shelves(self):
+        self._remember_favorites()
+        self.console_hub.fill_shelves(self._quick_emulators())
+
+    @Slot(str, result="QVariantMap")
+    def quickEmulator(self, app_id):
+        app = self.catalog.apps.get(app_id)
+        if not self.divides_games or not app or not self._plays_as_emulator(app):
+            return {"allowed": False, "present": False, "others": []}
+        quick = self._quick_emulators()
+        return {
+            "allowed": True, "present": any(other.id == app_id for other in quick),
+            "others": [{"id": other.id, "name": other.name} for other in quick] if len(quick) >= QUICK_LIMIT else [],
+        }
+
+    @Slot(result="QVariantMap")
+    def favoriteChoices(self):
+        return {
+            "emulators": [
+                {"id": app.id, "name": app.name, "icon": app.icon, "detail": console_name(app) if console_name(app) != app.name else ""}
+                for app in self.catalog.emulators()
+            ],
+            "chosen": [app.id for app in self.catalog.quick_emulators()], "limit": QUICK_LIMIT,
+        }
+
+    @Slot(list)
+    def setFavoriteEmulators(self, chosen):
+        preferences = self.catalog.preferences
+        preferences.quick_emulators = [app_id for app_id in chosen if app_id in self.catalog.apps][:QUICK_LIMIT]
+        preferences.list_games = preferences.list_games or bool(preferences.quick_emulators)
+        self.save_preferences()
+        self._fill_shelves()
+        self.settingsChanged.emit()
+        self.groupsChanged.emit()
+        names = ", ".join(self._favorite_names())
+        self.toast.emit("input-gaming", names or "Nenhum escolhido", "Emuladores favoritos")
+
+    def _favorite_names(self):
+        return [app.name for app in self.catalog.quick_emulators()]
+
+    @Slot(str, bool, str)
+    def setQuickEmulator(self, app_id, present, replaced):
+        preferences = self.catalog.preferences
+        chosen = [app.id for app in self._quick_emulators() if app.id != app_id]
+        if present:
+            chosen = [app_id if other == replaced else other for other in chosen]
+            chosen += [] if app_id in chosen else [app_id]
+            preferences.list_games = True
+        preferences.quick_emulators = chosen[:QUICK_LIMIT]
+        self.save_preferences()
+        self._fill_shelves()
+        self.settingsChanged.emit()
+        self.groupsChanged.emit()
+        app = self.catalog.apps[app_id]
+        self.toast.emit(app.icon, "Entrou nos emuladores favoritos, em Jogos" if present else "Saiu dos emuladores favoritos", app.name)
 
     @Slot()
     def emulatorGamesShown(self):
@@ -1310,6 +1392,7 @@ class Core(QObject):
     def _set_view(self, view):
         if view == MENU and self._view != MENU:
             self.catalog.reload()
+            self._fill_shelves()
             self.groupsChanged.emit()
             self.bug_sender.check_account()
             self.bugsChanged.emit()
@@ -1811,6 +1894,7 @@ class Core(QObject):
             "layout": preferences.layout,
             "setup_pads": preferences.setup_pads,
             "big_picture": preferences.big_picture,
+            "home_page": preferences.home_page,
             "consoles": self.console_hub.configurable(self.catalog.apps.values()),
             "detectedPad": self.pads.current().detected if self.pads.current() else "",
             "sort": preferences.sort,
@@ -1828,7 +1912,9 @@ class Core(QObject):
             "accountName": self.retro.draft_name,
             "accountKey": bool(self.retro.draft_key),
             "skip_setup": preferences.skip_setup,
-            "hasEmulatorGames": any(app.id != RECOMP_LAUNCHER for app in self.catalog.libraries()),
+            "hasEmulatorGames": bool(self.catalog.emulators()),
+            "favorites": self._favorite_names(),
+            "emulatorCount": len(self.catalog.emulators()) if self.divides_games else 0,
             "hasRecompLauncher": any(app.id == RECOMP_LAUNCHER for app in self.catalog.libraries()),
         }
 
@@ -1909,6 +1995,7 @@ class Core(QObject):
         except OSError as error:
             self._warn("Não foi possível salvar", error.strerror)
         self.catalog.reload()
+        self._fill_shelves()
         self.settingsChanged.emit()
         self.groupsChanged.emit()
 

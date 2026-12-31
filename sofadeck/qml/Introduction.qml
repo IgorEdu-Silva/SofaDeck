@@ -20,6 +20,13 @@ Item {
             text: "O SofaDeck encontra seus jogos, emuladores, lojas e programas e separa tudo em listas."
         },
         {
+            visual: homeQuestion,
+            asks: "home_page",
+            title: "Deseja usar a página Início?",
+            text: "Ela reúne em uma tela só os jogos, aplicativos e emuladores usados por último e o que você fixar. "
+                + "Dá para mudar depois em Configurações."
+        },
+        {
             visual: media,
             title: "Vídeos e música",
             text: "Veja os catálogos, os vídeos do computador e suas playlists sem largar o controle."
@@ -64,6 +71,10 @@ Item {
         case "back":
         case "left":
         case "l1": turn(page - 1); break
+        case "up":
+        case "down":
+            choose(name === "up" ? -1 : 1)
+            break
         case "start": core.finishIntroduction(); break
         }
     }
@@ -73,6 +84,11 @@ Item {
             turn(page + 1)
         else if (finishing)
             core.finishIntroduction()
+    }
+
+    function choose(amount) {
+        if (pages[page].asks === "home_page")
+            core.choose("home_page", amount < 0 ? "sim" : "nao")
     }
 
     function turn(position) {
@@ -152,6 +168,7 @@ Item {
         Hints {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
             items: (introduction.last ? [] : [[introduction.labels.confirm, "Continuar"]])
+                .concat(introduction.pages[introduction.page].asks ? [["▲  ▼", "Escolher"]] : [])
                 .concat(introduction.page > 0 ? [[introduction.labels.back, "Voltar"]] : [])
         }
 
@@ -273,6 +290,51 @@ Item {
                     icon: modelData.icon
                     tint: modelData.tint
                     label: modelData.name
+                }
+            }
+        }
+    }
+
+    component Answer: Rectangle {
+        id: answer
+
+        property string title: ""
+        property bool chosen: false
+        signal clicked()
+
+        width: 760 * Theme.unit
+        height: 100 * Theme.unit
+        radius: 26 * Theme.unit
+        color: chosen ? Theme.text : Theme.surface
+
+        Text {
+            anchors.centerIn: parent
+            text: answer.title
+            color: answer.chosen ? Theme.base : Theme.text
+            font { pixelSize: 32 * Theme.unit; weight: answer.chosen ? Font.DemiBold : Font.Normal }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: answer.clicked()
+        }
+    }
+
+    Component {
+        id: homeQuestion
+
+        Column {
+            spacing: 20 * Theme.unit
+
+            Repeater {
+                model: [{ value: "sim", title: "Sim, mostrar a página Início" }, { value: "nao", title: "Não, começar pelas listas" }]
+
+                Answer {
+                    required property var modelData
+
+                    title: modelData.title
+                    chosen: core.settings.home_page === modelData.value
+                    onClicked: core.choose("home_page", modelData.value)
                 }
             }
         }

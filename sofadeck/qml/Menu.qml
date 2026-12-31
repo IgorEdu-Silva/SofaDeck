@@ -44,6 +44,12 @@ Item {
             run: () => chooseNamed("Animação de abertura", "opening", openingNames)
         },
         {
+            name: "Página Início", title: "Página Início", icon: "preferences-system",
+            url: "Primeira tela, com o que você usou por último e o que fixou",
+            value: core.settings.home_page === "sim" ? "Ligada" : "Desligada",
+            run: () => core.choose("home_page", core.settings.home_page === "sim" ? "nao" : "sim")
+        },
+        {
             name: "Ordem das listas", title: "Ordem das listas", icon: "preferences-system",
             value: sortNames[core.settings.sort],
             run: () => chooseNamed("Ordem das listas", "sort", sortNames)
@@ -92,7 +98,12 @@ Item {
     readonly property string identifiedPad: core.settings.detectedPad
         ? layoutNames[core.settings.layout === "automatico" ? core.settings.detectedPad.replace("sony", "playstation") : core.settings.layout] : ""
     readonly property var setupNames: ({ sim: "Sim, configurar em todos", nao: "Não, eu mesmo configuro" })
-    readonly property var emulatorItems: [searchRow("emuladores")].concat(core.settings.consoles.length ? [{
+    readonly property var emulatorItems: [searchRow("emuladores")].concat(core.settings.emulatorCount ? [{
+        name: "Emuladores favoritos", title: "Emuladores favoritos", icon: "input-gaming",
+        url: core.settings.favorites.length ? core.settings.favorites.join(", ") : "Acesso rápido na lista Jogos, com até 4 emuladores",
+        value: core.settings.favorites.length ? core.settings.favorites.length + " de 4" : "Escolher",
+        run: () => favorites.open(() => {})
+    }] : []).concat(core.settings.consoles.length ? [{
         name: "Navegação Big Picture nos emuladores", title: "Navegação Big Picture nos emuladores", icon: "input-gaming",
         url: "Para emuladores sem suporte nativo. Mostra os jogos e as opções em uma tela feita para o controle",
         value: core.settings.big_picture === "sim" ? "Sim" : "Não",
@@ -191,7 +202,6 @@ Item {
     readonly property var sizeNames: ({ pequeno: "Pequeno", normal: "Normal", grande: "Grande" })
     readonly property string homeGroup: "Início"
     property int homeRow: 0
-    property var homeLists: []
     readonly property string openGroup: "Abertos"
     readonly property var openItems: core.openWindows.map(window => Object.assign({}, window, {
         run: () => core.focusWindow(window.id)
@@ -219,15 +229,15 @@ Item {
     readonly property var platforms: grouped ? [...new Set(sectionItems.map(game => game.console))] : []
     property string platformName: ""
     readonly property int platform: Math.max(0, platforms.indexOf(platformName))
-    readonly property bool covered: core.opening || consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible
-    readonly property bool circular: showingGames || (library !== null && library.playable > 0 && core.gameSections.length > 0)
+    readonly property bool covered: core.opening || consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible || favorites.visible
+    readonly property bool circular: showingHome || showingGames || (library !== null && library.playable > 0 && core.gameSections.length > 0)
     readonly property var items: library ? library.items : showingHome ? homeRows[row].items
         : showingSettings && sections[section] === padSection ? padItems : showingSettings && sections[section] === emulatorSection ? emulatorItems
         : showingSettings ? settingsItems : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
     readonly property var selectedItem: items[Math.min(view.currentIndex, items.length - 1)] || null
     readonly property string selectedKey: selectedItem && selectedItem.key && !showingSettings ? selectedItem.key : ""
-    readonly property bool compact: !showingHome && !showingSettings && !circular && !(library && library.playable) && items.length > 14
-    readonly property var view: showingHome && homeLists[row] ? homeLists[row] : showingSettings ? settingsList : circular ? carousel : compact ? grid : strip
+    readonly property bool compact: !showingSettings && !circular && !(library && library.playable) && items.length > 14
+    readonly property var view: showingSettings ? settingsList : circular ? carousel : compact ? grid : strip
     readonly property bool canChange: selectedItem !== null && selectedItem.key !== undefined && !showingOpen && !showingSettings && groups[group].name !== systemGroup
 
     Timer {
@@ -251,7 +261,7 @@ Item {
 
     Timer {
         interval: 900
-        running: menu.visible && menu.circular && !menu.covered && core.view === "menu"
+        running: menu.visible && menu.circular && !menu.showingHome && !menu.covered && core.view === "menu"
         onTriggered: core.gamesShown()
     }
 
@@ -274,6 +284,10 @@ Item {
         }
         if (musicPanel.visible) {
             musicPanel.act(name)
+            return
+        }
+        if (favorites.visible) {
+            favorites.act(name)
             return
         }
         if (choice.visible) {
@@ -311,6 +325,7 @@ Item {
 
     function reset() {
         choice.close()
+        favorites.visible = false
         guide.visible = false
         musicPanel.visible = false
         coverOffer.visible = false
@@ -321,7 +336,10 @@ Item {
     }
 
     function moveRow(amount) {
-        homeRow = Math.max(0, Math.min(row + amount, homeRows.length - 1))
+        if (homeRows.length < 2)
+            return
+        homeRow = (row + amount + homeRows.length) % homeRows.length
+        select(0)
     }
 
     function showSection(amount) {
@@ -367,6 +385,8 @@ Item {
             return
         if (item.run)
             item.run()
+        else if (item.favorites)
+            favorites.open(() => {})
         else if (item.path)
             core.launchGame(item.id, item.path, item.name)
         else if (item.library)
@@ -534,7 +554,26 @@ Item {
         select(position)
     }
 
+    function quickActions(app) {
+        const quick = core.quickEmulator(app.id)
+        if (!quick.allowed || app.path)
+            return []
+        if (quick.present)
+            return [{ title: "Tirar dos emuladores favoritos", run: () => change(() => core.setQuickEmulator(app.id, false, "")) }]
+        return [{
+            title: "Adicionar aos emuladores favoritos",
+            run: () => quick.others.length ? replaceQuick(app, quick.others) : change(() => core.setQuickEmulator(app.id, true, ""))
+        }]
+    }
+
+    function replaceQuick(app, others) {
+        choice.open("Você já tem " + others.length + " emuladores favoritos", "Escolha qual sai para entrar o " + app.name,
+            others.map(other => ({ title: other.name, run: () => change(() => core.setQuickEmulator(app.id, true, other.id)) })))
+    }
+
     function pinActions(app) {
+        if (core.settings.home_page === "nao")
+            return []
         const pinned = core.isPinned(app.key)
         const actions = [{
             title: pinned ? "Desafixar do Início" : "Fixar no Início",
@@ -562,7 +601,7 @@ Item {
         const first = [{ title: "Abrir", run: () => open(view.currentIndex) }].concat(app.achievements ? [{
             title: "Conquistas", value: app.achievements !== "retro" || core.settings.account ? "" : "Ligar",
             run: () => core.showAchievements(app.id, app.path || "")
-        }] : []).concat(pinActions(app))
+        }] : []).concat(pinActions(app)).concat(quickActions(app))
         if (library || showingHome) {
             choice.open(app.name, app.detail || "", first)
             return
@@ -657,7 +696,16 @@ Item {
             ])
             return
         }
-        choice.open(search.found, "Já estão na sua lista", [
+        if (kind === "emuladores" && core.settings.emulatorCount > 4) {
+            choice.close()
+            favorites.open(() => listFound(kind, found))
+            return
+        }
+        listFound(kind, found)
+    }
+
+    function listFound(kind, found) {
+        choice.open(searches[kind].found, "Já estão na sua lista", [
             { title: "Pronto", run: () => {} },
             { title: "Falta algum? Mostrar a pasta", run: () => browseFolders(kind, "") }
         ].concat(found.map(program => ({ title: program.name, url: program.detail, value: program.new ? "Novo" : "", run: () => {} }))))
@@ -834,7 +882,7 @@ Item {
 
     Strip {
         id: strip
-        visible: !menu.compact && !menu.circular && !menu.showingSettings && !menu.showingHome
+        visible: !menu.compact && !menu.circular && !menu.showingSettings
         anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 72 * Theme.unit }
         anchors.leftMargin: -64 * Theme.unit
         anchors.rightMargin: -64 * Theme.unit
@@ -875,14 +923,17 @@ Item {
 
     Row {
         id: platformBar
-        visible: menu.grouped
-        anchors { horizontalCenter: parent.horizontalCenter; top: sectionBar.bottom; topMargin: 6 * Theme.unit }
+
+        readonly property var names: menu.showingHome ? menu.homeRows.map(row => row.name) : menu.platforms
+
+        visible: menu.showingHome || (menu.grouped && menu.platforms.some(name => name))
+        anchors { horizontalCenter: parent.horizontalCenter; top: menu.showingHome ? header.bottom : sectionBar.bottom; topMargin: (menu.showingHome ? 14 : 6) * Theme.unit }
         height: visible ? 56 * Theme.unit : 0
         spacing: 24 * Theme.unit
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            visible: menu.platforms.length > 1
+            visible: platformBar.names.length > 1
             text: "▲▼"
             color: Theme.muted
             font.pixelSize: 18 * Theme.unit
@@ -890,9 +941,9 @@ Item {
 
         Tabs {
             width: natural
-            model: menu.platforms
-            selected: menu.platform
-            onChosen: position => menu.showPlatform(position - menu.platform)
+            model: platformBar.names
+            selected: menu.showingHome ? menu.row : menu.platform
+            onChosen: position => menu.showingHome ? menu.moveRow(position - menu.row) : menu.showPlatform(position - menu.platform)
         }
     }
 
@@ -906,64 +957,6 @@ Item {
         anchors.bottomMargin: 28 * Theme.unit
         items: menu.circular ? menu.items : []
         onOpened: position => menu.open(position)
-    }
-
-    Column {
-        id: home
-
-        readonly property real room: menu.height - header.height - actions.height - 300 * Theme.unit
-
-        visible: menu.showingHome
-        anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 32 * Theme.unit }
-        anchors.leftMargin: -64 * Theme.unit
-        anchors.rightMargin: -64 * Theme.unit
-        spacing: 8 * Theme.unit
-
-        Repeater {
-            id: homeStrips
-            model: menu.homeRows
-            onItemAdded: (position, item) => {
-                const lists = menu.homeLists.slice()
-                lists[position] = item.list
-                menu.homeLists = lists
-            }
-            onItemRemoved: position => {
-                const lists = menu.homeLists.slice()
-                lists[position] = null
-                menu.homeLists = lists
-            }
-
-            Column {
-                id: line
-
-                required property int index
-                required property var modelData
-                readonly property alias list: row
-
-                width: home.width
-                spacing: 4 * Theme.unit
-
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: line.modelData.name
-                    color: line.index === menu.row ? Theme.text : Theme.muted
-                    font.pixelSize: 24 * Theme.unit
-                    font.weight: Font.DemiBold
-                }
-
-                Strip {
-                    id: row
-                    width: parent.width
-                    items: line.modelData.items
-                    focused: line.index === menu.row
-                    large: Math.min(228 * Theme.unit, home.room / menu.homeRows.length - 68 * Theme.unit)
-                    onOpened: position => {
-                        menu.homeRow = line.index
-                        menu.open(position)
-                    }
-                }
-            }
-        }
     }
 
     Column {
@@ -1042,7 +1035,7 @@ Item {
 
         Image {
             id: logo
-            visible: status === Image.Ready && !menu.showingHome && !menu.circular
+            visible: status === Image.Ready && !menu.circular
             anchors.horizontalCenter: parent.horizontalCenter
             width: 520 * Theme.unit
             height: 230 * Theme.unit
@@ -1059,11 +1052,11 @@ Item {
             text: menu.selectedItem ? menu.selectedItem.name : ""
             textFormat: Text.PlainText
             color: Theme.text
-            font.pixelSize: (menu.showingHome || menu.circular ? 52 : 72) * Theme.unit
+            font.pixelSize: (menu.circular ? 52 : 72) * Theme.unit
             horizontalAlignment: Text.AlignHCenter
             font.weight: Font.Bold
             wrapMode: Text.Wrap
-            maximumLineCount: menu.showingHome || menu.circular ? 1 : 2
+            maximumLineCount: menu.circular ? 1 : 2
             elide: Text.ElideRight
         }
 
@@ -1172,7 +1165,7 @@ Item {
             visible: menu.selectedItem !== null
             label: menu.showingSettings ? (menu.selectedItem && menu.selectedItem.value === undefined ? "Ver" : "Alterar") : menu.showingOpen ? "Ir para"
                 : menu.library && menu.view.currentIndex < menu.library.playable ? "Jogar"
-                : menu.selectedItem && (menu.selectedItem.path || menu.selectedItem.category === "Jogos") ? "Jogar" : "Abrir"
+                : menu.selectedItem && menu.selectedItem.favorites ? "Escolher" : menu.selectedItem && (menu.selectedItem.path || menu.selectedItem.category === "Jogos") ? "Jogar" : "Abrir"
             onClicked: menu.open(menu.view.currentIndex)
         }
 
@@ -1214,6 +1207,11 @@ Item {
 
     Choice {
         id: choice
+        anchors.fill: parent
+    }
+
+    FavoritePicker {
+        id: favorites
         anchors.fill: parent
     }
 

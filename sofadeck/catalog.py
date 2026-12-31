@@ -22,6 +22,7 @@ OTHERS = "Outros"
 CATEGORY_ORDER = [GAMES, EMULATORS, STORES, APPS, TASKBAR, OTHERS]
 EMULATED, RECOMPILED, FROM_STORES, OTHER_GAMES = GAME_SECTIONS = ["Emuladores", "Recomp", "Lojas", "Outros"]
 CONSOLES = [library.CONSOLE for library in (duckstation, pcsx2, rpcs3, shadps4.ShadPS4, eden)]
+QUICK_LIMIT = 4
 CHOOSABLE = [GAMES, EMULATORS, STORES, APPS, OTHERS]
 
 OWN_ID = "sofadeck"
@@ -151,7 +152,7 @@ class Game:
 
     @property
     def id(self):
-        return f"{self.app.id}|{self.path}"
+        return f"{self.app.id}|{self.path}" if self.path else self.app.id
 
     @property
     def section(self):
@@ -420,6 +421,40 @@ class Catalog:
     def libraries(self):
         return [app for app in self.apps.values() if app.library and self._listed(app)]
 
+    def emulators(self):
+        found = []
+        for app in self.apps.values():
+            known = EMULATORS in (app.category, self.original_categories.get(app.id))
+            if known and app.id != RECOMP_LAUNCHER and self._listed(app) and not any(app.command == other.command for other in found):
+                found.append(app)
+
+        def place(app):
+            console = console_name(app)
+            return CONSOLES.index(console) if console in CONSOLES else len(CONSOLES), app.name.lower()
+
+        return sorted(found, key=place)
+
+    def quick_emulators(self):
+        if self.preferences.quick_emulators is None:
+            found = self.emulators()
+            return found if len(found) <= QUICK_LIMIT else [app for app in found if app.id in self.preferences.automatic_favorites][:QUICK_LIMIT]
+        chosen = [self.apps[app_id] for app_id in self.preferences.quick_emulators if app_id in self.apps]
+        return [app for app in chosen if self._listed(app)][:QUICK_LIMIT]
+
+    def lacks_favorites(self):
+        return self.preferences.list_games and GAMES not in self.preferences.hidden_tabs and not self.quick_emulators() and bool(self.emulators())
+
+    def shelf_name(self, app):
+        name = console_name(app)
+        shared = any(other.id != app.id and console_name(other) == name for other in self.quick_emulators())
+        return app.name if shared else name
+
+    def _quick_games(self):
+        return [
+            game for app in self.quick_emulators()
+            for game in self.games(app) or [Game(app, f"Abrir o {app.name.partition(' (')[0]}", "")]
+        ]
+
     def _listed(self, app):
         return (app.pinned or not app.hidden) and app.id not in self.preferences.hidden_apps
 
@@ -458,10 +493,16 @@ class Catalog:
 
     def _sort_emulated(self, items):
         chosen = self.preferences.emulator_sort
-        emulated = sorted(
-            (item for item in items if item.section == EMULATED),
-            key=lambda game: (0 if chosen == "nome" else CONSOLES.index(game.console), game.name.lower()),
-        )
+        quick = [app.id for app in self.quick_emulators()]
+
+        def place(game):
+            if chosen == "nome":
+                return 0
+            if chosen == "console" and game.console in CONSOLES:
+                return CONSOLES.index(game.console)
+            return quick.index(game.app.id) + (len(CONSOLES) if chosen == "console" else 0)
+
+        emulated = sorted((item for item in items if item.section == EMULATED), key=lambda game: (place(game), game.name.lower()))
         return emulated + [item for item in items if item.section != EMULATED]
 
     def groups(self, usage, sort_emulated=False):
@@ -475,7 +516,8 @@ class Catalog:
             if not any(app.command == other.command for other in groups[app.category]):
                 groups[app.category].append(app)
         if self.preferences.list_games:
-            groups[GAMES] += [game for app in self.libraries() for game in self.games(app)]
+            recompiled = [game for app in self.libraries() if app.id == RECOMP_LAUNCHER for game in self.games(app)]
+            groups[GAMES] += recompiled + self._quick_games()
             groups[GAMES].sort(key=lambda item: (not item.pinned, item.name.lower()))
         groups = {name: self._ordered(apps, usage) for name, apps in groups.items()}
         if sort_emulated:
