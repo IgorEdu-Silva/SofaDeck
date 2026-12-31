@@ -28,14 +28,14 @@ ListView {
         border.width: active ? 4 * Theme.unit : 0
         border.color: Theme.accent
 
-        Text {
+        KeyCap {
             id: state
             anchors { right: parent.right; rightMargin: 28 * Theme.unit; verticalCenter: parent.verticalCenter }
             text: line.entry.value || ""
-            textFormat: Text.PlainText
-            color: line.active ? Theme.text : Theme.muted
-            font.pixelSize: 26 * Theme.unit
-            font.weight: Font.DemiBold
+            literal: !line.entry.keys
+            ink: line.active ? Theme.text : Theme.muted
+            letters: 26 * Theme.unit
+            bare: true
         }
 
         Column {

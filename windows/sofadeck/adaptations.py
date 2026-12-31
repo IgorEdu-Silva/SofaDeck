@@ -1,6 +1,9 @@
 import re
 
-from . import artwork, catalog, core, eden, emulators, recomp, recomp_achievements, shadps4, steam_achievements, win32
+from . import (
+    artwork, catalog, core, eden, emulators, pad_profiles, portable, recomp, recomp_achievements, shadps4,
+    steam_achievements, win32,
+)
 from .paths import CONFIG_HOME, DATA_HOME
 from .programs import default_browser, steam_folder
 from .spotify import hub as music_hub
@@ -20,6 +23,11 @@ def adapt():
     core.browser_app = default_browser
     catalog.STORE_GAME = STORE_GAME
     eden.game_folders = emulators.eden_folders
+    pad_profiles.PROGRAM_ENVIRONMENT = {}
+    portable.WINDOWS = True
+    portable.pad_folder = emulators.pad_folder
+    portable.data_folder = emulators.data_folder
+    portable.cache_folder = emulators.cache_folder
     recomp.is_running = recomp_is_running
     shadps4.HOME = CONFIG_HOME / "shadPS4"
     recomp.HOME = next(

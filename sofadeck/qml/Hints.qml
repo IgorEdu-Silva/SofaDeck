@@ -15,20 +15,9 @@ Row {
 
             spacing: 12 * Theme.unit
 
-            Rectangle {
-                width: Math.max(height, key.implicitWidth + 24 * Theme.unit)
-                height: 44 * Theme.unit
-                radius: height / 2
-                color: Theme.raised
-
-                Text {
-                    id: key
-                    anchors.centerIn: parent
-                    text: parent.parent.modelData[0]
-                    color: Theme.text
-                    font.pixelSize: 22 * Theme.unit
-                    font.weight: Font.DemiBold
-                }
+            KeyCap {
+                anchors.verticalCenter: parent.verticalCenter
+                text: parent.modelData[0]
             }
 
             Text {

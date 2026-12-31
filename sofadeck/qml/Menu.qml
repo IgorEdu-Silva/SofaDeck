@@ -22,11 +22,6 @@ Item {
             run: () => core.toggleOpenAtLogin()
         },
         {
-            name: "Abrir ao conectar um controle", title: "Abrir ao conectar um controle", icon: "preferences-system",
-            value: core.settings.openOnConnect ? "Ligado" : "Desligado",
-            run: () => core.toggleOpenOnConnect()
-        },
-        {
             name: "Tela", title: "Tela", icon: "preferences-system",
             url: "Onde o SofaDeck e os programas aparecem",
             value: core.settings.monitor || "Automática",
@@ -49,12 +44,6 @@ Item {
             run: () => chooseNamed("Animação de abertura", "opening", openingNames)
         },
         {
-            name: "Navegar com o analógico", title: "Navegar com o analógico", icon: "preferences-system",
-            url: "Desligue se o analógico do controle se move sozinho",
-            value: core.settings.stick ? "Ligado" : "Desligado",
-            run: () => core.choose("stick", !core.settings.stick)
-        },
-        {
             name: "Ordem das listas", title: "Ordem das listas", icon: "preferences-system",
             value: sortNames[core.settings.sort],
             run: () => chooseNamed("Ordem das listas", "sort", sortNames)
@@ -64,16 +53,54 @@ Item {
             value: filterNames[core.settings.filter],
             run: () => chooseNamed("Mostrar nas listas", "filter", filterNames)
         }
-    ].concat(["lojas", "recomp", "emuladores"].map(kind => ({
-        name: searches[kind].title, title: searches[kind].title, icon: "input-gaming", url: searches[kind].url,
-        value: core.settings.programs[kind].listed ? core.settings.programs[kind].listed + " na lista" : "Procurar",
-        run: () => offerSearch(kind)
-    }))).concat(core.settings.hasEmulatorGames || core.settings.hasRecompLauncher ? [{
+    ].concat([searchRow("lojas"), searchRow("recomp")]).concat(core.settings.hasRecompLauncher ? [
+        ...(core.settings.hasEmulatorGames ? [] : [listGamesRow]),
+        {
+            name: "Pular configurações e ir direto para o jogo", title: "Pular configurações e ir direto para o jogo", icon: "input-gaming",
+            url: "Jogos do RecompLauncher, quando disponível",
+            value: core.settings.skip_setup ? "Sim" : "Não",
+            run: () => core.choose("skip_setup", !core.settings.skip_setup)
+        }
+    ] : []).concat([
+        {
+            name: "Reportar bugs", title: "Reportar bugs", icon: "tools-report-bug",
+            url: "Envia ao projeto os erros guardados neste computador",
+            value: core.bugs.count ? core.bugs.count + (core.bugs.count > 1 ? " erros" : " erro") : "Nenhum erro",
+            run: () => reportBugs()
+        }
+    ])
+    readonly property var listGamesRow: ({
         name: gamesTitle, title: gamesTitle, icon: "input-gaming",
         url: "Aparecem na lista Jogos e abrem direto no jogo",
         value: core.settings.list_games ? "Sim" : "Não",
         run: () => core.choose("list_games", !core.settings.list_games)
-    }] : []).concat(core.gameSections.length && core.settings.hasEmulatorGames ? [{
+    })
+    property string searching: ""
+    readonly property var searches: ({
+        lojas: { title: "Procurar lojas de jogos", what: "lojas de jogos", found: "Lojas de jogos", url: "Steam, Epic, Ubisoft, GOG, EA, Heroic e outras" },
+        recomp: { title: "Procurar o RecompLauncher", what: "o RecompLauncher", found: "RecompLauncher", url: "Para jogos recompilados" },
+        emuladores: { title: "Procurar emuladores", what: "emuladores", found: "Emuladores", url: "Usa os jogos já configurados em cada um" }
+    })
+    readonly property string gamesTitle: "Mostrar os jogos " + [
+        core.settings.hasEmulatorGames ? "dos emuladores" : "", core.settings.hasRecompLauncher ? "do RecompLauncher" : ""
+    ].filter(name => name).join(" e ") + " na lista Jogos"
+    readonly property var layoutNames: ({ automatico: "Automático", xbox: "Xbox", playstation: "PlayStation", nintendo: "Nintendo" })
+    readonly property var padNames: ({ xbox: "Xbox", sony: "PlayStation", nintendo: "Nintendo" })
+    readonly property string launcherSection: "Launcher"
+    readonly property string padSection: "Controle"
+    readonly property string emulatorSection: "Emuladores"
+    readonly property string identifiedPad: core.settings.detectedPad
+        ? layoutNames[core.settings.layout === "automatico" ? core.settings.detectedPad.replace("sony", "playstation") : core.settings.layout] : ""
+    readonly property var setupNames: ({ sim: "Sim, configurar em todos", nao: "Não, eu mesmo configuro" })
+    readonly property var emulatorItems: [searchRow("emuladores")].concat([
+        {
+            name: "Configurar o controle nos emuladores", title: "Configurar o controle nos emuladores", icon: "input-gaming",
+            url: identifiedPad ? "De acordo com o seu controle: " + identifiedPad : "De acordo com o controle que estiver conectado",
+            value: core.settings.setup_pads === "sim" ? "Ligado" : "Desligado",
+            run: () => choice.open("Configurar o controle em todos os seus emuladores?",
+                "Os emuladores em que você já configurou o controle não mudam", namedChoices("setup_pads", setupNames))
+        }
+    ]).concat(core.settings.hasEmulatorGames ? [listGamesRow] : []).concat(core.gameSections.length && core.settings.hasEmulatorGames ? [{
         name: "Ordem dos jogos dos emuladores", title: "Ordem dos jogos dos emuladores", icon: "input-gaming",
         value: emulatorSortNames[emulatorSort],
         run: () => chooseEmulatorSort()
@@ -87,46 +114,42 @@ Item {
         url: "Opcional, para jogos de PlayStation 1 e PlayStation 2",
         value: core.settings.account || "Desligado",
         run: () => core.manageAccount()
-    }] : []).concat(core.settings.hasRecompLauncher ? [{
-        name: "Pular configurações e ir direto para o jogo", title: "Pular configurações e ir direto para o jogo", icon: "input-gaming",
-        url: "Jogos do RecompLauncher, quando disponível",
-        value: core.settings.skip_setup ? "Sim" : "Não",
-        run: () => core.choose("skip_setup", !core.settings.skip_setup)
-    }] : []).concat([
+    }] : [])
+    readonly property var padItems: [
         {
-            name: "Reportar bugs", title: "Reportar bugs", icon: "tools-report-bug",
-            url: "Envia ao projeto os erros guardados neste computador",
-            value: core.bugs.count ? core.bugs.count + (core.bugs.count > 1 ? " erros" : " erro") : "Nenhum erro",
-            run: () => reportBugs()
-        }
-    ])
-    property string searching: ""
-    readonly property var searches: ({
-        lojas: { title: "Procurar lojas de jogos", what: "lojas de jogos", found: "Lojas de jogos", url: "Steam, Epic, Ubisoft, GOG, EA, Heroic e outras" },
-        recomp: { title: "Procurar o RecompLauncher", what: "o RecompLauncher", found: "RecompLauncher", url: "Para jogos recompilados" },
-        emuladores: { title: "Procurar emuladores", what: "emuladores", found: "Emuladores", url: "Usa os jogos já configurados em cada um" }
-    })
-    readonly property string gamesTitle: "Mostrar os jogos " + [
-        core.settings.hasEmulatorGames ? "dos emuladores" : "", core.settings.hasRecompLauncher ? "do RecompLauncher" : ""
-    ].filter(name => name).join(" e ") + " na lista Jogos"
-    readonly property string buttonsGroup: "Botões"
-    readonly property var buttonItems: [
+            name: "Layout do controle", title: "Layout do controle", icon: "input-gaming",
+            url: core.settings.detectedPad ? "Identificado como " + padNames[core.settings.detectedPad] + ". Troque se os botões não baterem com o seu"
+                : "Troque se os botões não baterem com o seu controle",
+            value: layoutNames[core.settings.layout],
+            run: () => chooseNamed("Layout do controle", "layout", layoutNames)
+        },
+        {
+            name: "Abrir ao conectar um controle", title: "Abrir ao conectar um controle", icon: "preferences-system",
+            value: core.settings.openOnConnect ? "Ligado" : "Desligado",
+            run: () => core.toggleOpenOnConnect()
+        },
+        {
+            name: "Navegar com o analógico", title: "Navegar com o analógico", icon: "preferences-system",
+            url: "Desligue se o analógico do controle se move sozinho",
+            value: core.settings.stick ? "Ligado" : "Desligado",
+            run: () => core.choose("stick", !core.settings.stick)
+        },
         {
             name: "Botões que abrem o SofaDeck", title: "Botões que abrem o SofaDeck", icon: "preferences-system",
             url: "Funcionam em qualquer tela, mesmo com o SofaDeck fechado",
-            value: core.settings.shortcut || "Nenhum",
+            value: core.settings.shortcut || "Nenhum", keys: true,
             run: () => changeShortcut()
         },
         {
             name: "Botões que fecham o programa aberto", title: "Botões que fecham o programa aberto", icon: "preferences-system",
             url: "Segure por 1 segundo para fechar e voltar ao SofaDeck",
-            value: core.settings.closeShortcut || "Nenhum",
+            value: core.settings.closeShortcut || "Nenhum", keys: true,
             run: () => changeCloseShortcut()
         },
         {
             name: "Botões que alternam entre controle e mouse", title: "Botões que alternam entre controle e mouse", icon: "input-gaming",
             url: "Trocam o modo do controle dentro de um programa",
-            value: core.settings.modeShortcut,
+            value: core.settings.modeShortcut, keys: true,
             run: () => changeModeShortcut()
         },
         {
@@ -161,16 +184,16 @@ Item {
     readonly property var groups: (homeRows.length ? [{ name: homeGroup, apps: [] }] : [])
         .concat(core.groups)
         .concat(openItems.length ? [{ name: openGroup, apps: openItems }] : [])
-        .concat([{ name: buttonsGroup, apps: buttonItems }, { name: settingsGroup, apps: settingsItems }, { name: systemGroup, apps: systemItems }])
+        .concat([{ name: settingsGroup, apps: settingsItems }, { name: systemGroup, apps: systemItems }])
     property string groupName: ""
     readonly property int group: Math.max(0, groups.findIndex(item => item.name === groupName))
     readonly property bool showingOpen: !library && groups[group].name === openGroup
-    readonly property bool showingSettings: !library && [settingsGroup, buttonsGroup].includes(groups[group].name)
+    readonly property bool showingSettings: !library && groups[group].name === settingsGroup
     readonly property bool showingHome: !library && groups[group].name === homeGroup
     readonly property int row: Math.min(homeRow, Math.max(0, homeRows.length - 1))
     property var library: null
     readonly property bool showingGames: !library && core.gameSections.length > 0 && groups[group].name === "Jogos"
-    readonly property var sections: showingGames ? core.gameSections.filter(name => groups[group].apps.some(app => app.section === name)) : []
+    readonly property var sections: showingSettings ? [launcherSection, padSection, emulatorSection] : showingGames ? core.gameSections.filter(name => groups[group].apps.some(app => app.section === name)) : []
     property string sectionName: ""
     readonly property int section: Math.max(0, sections.indexOf(sectionName))
     readonly property var sectionItems: showingGames ? groups[group].apps.filter(app => app.section === sections[section]) : []
@@ -183,7 +206,8 @@ Item {
     readonly property bool covered: core.opening || consent.visible || coverOffer.visible || achievements.visible || guide.visible || musicPanel.visible || choice.visible
     readonly property bool circular: showingGames || (library !== null && library.playable > 0 && core.gameSections.length > 0)
     readonly property var items: library ? library.items : showingHome ? homeRows[row].items
-        : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
+        : showingSettings && sections[section] === padSection ? padItems : showingSettings && sections[section] === emulatorSection ? emulatorItems
+        : showingSettings ? settingsItems : grouped ? sectionItems.filter(game => game.console === platforms[platform]) : showingGames ? sectionItems : groups[group].apps
     readonly property var selectedItem: items[Math.min(view.currentIndex, items.length - 1)] || null
     readonly property string selectedKey: selectedItem && selectedItem.key && !showingSettings ? selectedItem.key : ""
     readonly property bool compact: !showingHome && !showingSettings && !circular && !(library && library.playable) && items.length > 14
@@ -543,6 +567,14 @@ Item {
         }))
     }
 
+    function searchRow(kind) {
+        const search = searches[kind], listed = core.settings.programs[kind].listed
+        return {
+            name: search.title, title: search.title, icon: "input-gaming", url: search.url,
+            value: listed ? listed + " na lista" : "Procurar", run: () => offerSearch(kind)
+        }
+    }
+
     function chooseNamed(title, setting, names) {
         choice.open(title, "", namedChoices(setting, names))
     }
@@ -665,12 +697,13 @@ Item {
             spacing: 28 * Theme.unit
             visible: !menu.library
 
-            Text {
+            KeyCap {
                 id: previous
                 anchors.verticalCenter: parent.verticalCenter
                 text: core.labels.l1
-                color: Theme.muted
-                font.pixelSize: 22 * Theme.unit
+                ink: Theme.muted
+                letters: 22 * Theme.unit
+                bare: true
             }
 
             Tabs {
@@ -681,11 +714,12 @@ Item {
                 onChosen: position => menu.show(position)
             }
 
-            Text {
+            KeyCap {
                 anchors.verticalCenter: parent.verticalCenter
                 text: core.labels.r1
-                color: Theme.muted
-                font.pixelSize: 22 * Theme.unit
+                ink: Theme.muted
+                letters: 22 * Theme.unit
+                bare: true
             }
         }
 
@@ -720,22 +754,12 @@ Item {
             onClicked: musicPanel.visible = true
         }
 
-        Rectangle {
+        KeyCap {
             id: musicKey
             anchors { left: parent.left; leftMargin: 14 * Theme.unit; verticalCenter: parent.verticalCenter }
-            width: Math.max(height, musicLabel.implicitWidth + 20 * Theme.unit)
-            height: 38 * Theme.unit
-            radius: height / 2
-            color: Theme.raised
-
-            Text {
-                id: musicLabel
-                anchors.centerIn: parent
-                text: core.labels.select
-                color: Theme.text
-                font.pixelSize: 20 * Theme.unit
-                font.weight: Font.DemiBold
-            }
+            text: core.labels.select
+            plainSize: 38 * Theme.unit
+            letters: 20 * Theme.unit
         }
 
         Column {
@@ -798,11 +822,12 @@ Item {
         height: 56 * Theme.unit
         spacing: 28 * Theme.unit
 
-        Text {
+        KeyCap {
             anchors.verticalCenter: parent.verticalCenter
             text: core.labels.l2 || ""
-            color: Theme.muted
-            font.pixelSize: 20 * Theme.unit
+            ink: Theme.muted
+            letters: 20 * Theme.unit
+            bare: true
         }
 
         Tabs {
@@ -812,11 +837,12 @@ Item {
             onChosen: position => menu.showSection(position - menu.section)
         }
 
-        Text {
+        KeyCap {
             anchors.verticalCenter: parent.verticalCenter
             text: core.labels.r2 || ""
-            color: Theme.muted
-            font.pixelSize: 20 * Theme.unit
+            ink: Theme.muted
+            letters: 20 * Theme.unit
+            bare: true
         }
     }
 
@@ -1029,7 +1055,7 @@ Item {
     Lines {
         id: settingsList
         visible: menu.showingSettings
-        anchors { horizontalCenter: parent.horizontalCenter; top: header.bottom; bottom: actions.top; topMargin: 60 * Theme.unit; bottomMargin: 40 * Theme.unit }
+        anchors { horizontalCenter: parent.horizontalCenter; top: sectionBar.bottom; bottom: actions.top; topMargin: 30 * Theme.unit; bottomMargin: 40 * Theme.unit }
         width: Math.min(parent.width, 1200 * Theme.unit)
         entries: menu.showingSettings ? menu.items : []
         onChosen: position => {

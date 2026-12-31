@@ -137,11 +137,12 @@ Item {
 
                         width: group.width
 
-                        Text {
+                        KeyCap {
                             text: parent.modelData[0]
-                            color: Theme.text
-                            font.pixelSize: 25 * Theme.unit
-                            font.weight: Font.DemiBold
+                            size: 42 * Theme.unit
+                            letters: 25 * Theme.unit
+                            plainSize: 34 * Theme.unit
+                            bare: true
                         }
 
                         Text {

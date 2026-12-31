@@ -10,9 +10,10 @@ from evdev import ecodes as e
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
-from . import artwork, power, recomp, scanner, search, startup
+from . import artwork, controls, power, recomp, scanner, search, startup
 from .achievements import KEY_PAGE, SYSTEMS
 from .bugs import BugSender
+from .button_symbols import symbols
 from .catalog import (
     APPS, CHOOSABLE, EMULATORS, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, STORES, Game, browser_app,
 )
@@ -21,7 +22,7 @@ from .gamepad import EXTRA_LABELS
 from .paths import PACKAGE
 from .scan import ProgramSearch, subfolders
 from .showcase import RETRO, Showcase
-from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, OPENINGS, SIZES, SORTS
+from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, OPENINGS, PAD_LAYOUTS, PAD_SETUPS, SIZES, SORTS
 from .screens import Screens
 from .spotify import library as music_library
 from .streaming import SERVICES
@@ -73,7 +74,8 @@ CLOSE_LIMIT = 3
 
 SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"} | TRIGGERS, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
 CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "opening": OPENINGS, "stick": (True, False),
-           "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS}
+           "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS, "layout": PAD_LAYOUTS,
+           "setup_pads": PAD_SETUPS}
 
 OPENING_GROUPS = (GAMES, EMULATORS, STORES, APPS)
 OPENING_LIMIT = 4
@@ -253,6 +255,7 @@ class Core(QObject):
         self.capture_limit = QTimer(self, interval=CAPTURE_LIMIT, singleShot=True)
         self.capture_limit.timeout.connect(self.cancelCapture)
 
+        pads.set_layout(catalog.preferences.layout)
         pads.pressed.connect(self._pressed)
         pads.released.connect(self._released)
         pads.connectedChanged.connect(self._pads_changed)
@@ -1081,6 +1084,10 @@ class Core(QObject):
             self._loading_help = True
             self.stateChanged.emit()
 
+    @staticmethod
+    def _is_emulator(app):
+        return app.id != RECOMP_LAUNCHER and bool(app.library or scanner.emulator_key(app.id, app.command))
+
     def _place(self, window_id):
         monitor = self.catalog.preferences.monitor
         self.placed_window = window_id if monitor else None
@@ -1131,6 +1138,10 @@ class Core(QObject):
     @Property("QVariantMap", notify=stateChanged)
     def labels(self):
         return self.pads.labels()
+
+    @Property("QVariantMap", notify=stateChanged)
+    def symbols(self):
+        return symbols(self.pads.labels())
 
     @Property(bool, notify=stateChanged)
     def padConnected(self):
@@ -1194,6 +1205,7 @@ class Core(QObject):
         self._stop_repeat()
         self.output.release_all()
         self._sync()
+        self.settingsChanged.emit()
 
     def _pressed(self, name):
         if self.capturing:
@@ -1591,6 +1603,9 @@ class Core(QObject):
             "sounds": preferences.sounds,
             "opening": preferences.opening,
             "stick": preferences.stick,
+            "layout": preferences.layout,
+            "setup_pads": preferences.setup_pads,
+            "detectedPad": self.pads.current().detected if self.pads.current() else "",
             "sort": preferences.sort,
             "filter": preferences.filter,
             "size": preferences.size,
@@ -1634,6 +1649,11 @@ class Core(QObject):
     def choose(self, name, value):
         if value in CHOICES.get(name, ()):
             self._change_setting(name, value)
+            if name == "layout":
+                self.pads.set_layout(self.catalog.preferences.layout)
+                self._setup_pads()
+            if name == "setup_pads":
+                self._setup_pads(announced=True)
             if name == "skip_setup" and not value:
                 for game_id in list(self.catalog.preferences.direct_games):
                     self._apply_skip_setup(game_id)
@@ -1880,16 +1900,44 @@ class Core(QObject):
         self._set_view(HIDDEN)
 
     @staticmethod
-    def _start_process(app, command=None):
+    def _start_process(app, command=None, environment=None):
         return subprocess.Popen(
-            command or app.launch_command(), cwd=app.directory or None, start_new_session=True,
+            command or app.launch_command(), cwd=app.directory or None, env=environment, start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+
+    def _prepare_pad(self, app):
+        if not self._is_emulator(app):
+            return None
+        self._setup_pad(app)
+        return controls.environment(self.pads.pads, controls.extra_environment(app))
+
+    def _setup_pad(self, app):
+        if self.catalog.preferences.setup_pads != "sim":
+            return False
+        try:
+            return controls.configure(app, self.pads.current())
+        except OSError as error:
+            self._warn(f"Não consegui configurar o controle no {app.name}", error.strerror)
+            return False
+
+    def _setup_pads(self, announced=False):
+        if self.catalog.preferences.setup_pads != "sim":
+            return
+        if not self.pads.current():
+            if announced:
+                self._warn("Nenhum controle conectado", "Cada emulador será configurado quando você o abrir com um controle")
+            return
+        configured = [app.name for app in self.catalog.apps.values() if self._setup_pad(app)]
+        if announced:
+            self.toast.emit(
+                "input-gaming", "Controle configurado" if configured else "Controle nos emuladores",
+                ", ".join(configured) or "Nenhum emulador precisou de mudança")
 
     def _spawn(self, app, command=None, name=None, picture=None):
         self._show_loading(app, name or app.name, picture)
         try:
-            self.loading_process = self._start_process(app, command)
+            self.loading_process = self._start_process(app, command, self._prepare_pad(app))
         except OSError as error:
             self._warn(f"Não foi possível abrir {app.name}", error.strerror)
             self._set_view(MENU)

@@ -14,12 +14,15 @@ FAMILY_NAMES = {
     "xbox": ("xbox", "x-box"), "sony": ("playstation", "dualsense", "dualshock"),
     "nintendo": ("nintendo", "joy-con", "switch pro"),
 }
+LAYOUTS = {"xbox": "xbox", "playstation": "sony", "nintendo": "nintendo"}
 SWAPPED_DRIVERS = {"xpad", "xpadneo", "microsoft"}
 STICK_THRESHOLD = 0.55
 STICK_RELEASE = 0.35
 DEADZONE = 0.18
 TRIGGER_THRESHOLD = 0.5
 TRIGGER_RELEASE = 0.3
+
+DIRECTION_NAMES = ("up", "down", "left", "right")
 
 BASE_BUTTONS = {
     e.BTN_TL: "l1",
@@ -43,7 +46,7 @@ LABELS = {
     "sony": {"confirm": "✕", "back": "○", "west": "□", "north": "△", "l1": "L1", "r1": "R1", "l2": "L2", "r2": "R2",
              "select": "Create", "start": "Options", "guide": "PS"},
     "xbox": {"confirm": "A", "back": "B", "west": "X", "north": "Y", "l1": "LB", "r1": "RB", "l2": "LT", "r2": "RT",
-             "select": "Select", "start": "Start", "guide": "Guide"},
+             "select": "View", "start": "Menu", "guide": "Xbox"},
 }
 
 SHARE_PADS = {0x05C4, 0x09CC, 0x0BA0}
@@ -74,7 +77,7 @@ class Pad(QObject):
     released = Signal(str)
     lost = Signal(object)
 
-    def __init__(self, path, parent=None):
+    def __init__(self, path, parent=None, layout=""):
         super().__init__(parent)
         self.device = evdev.InputDevice(path)
         if not is_gamepad(self.device):
@@ -86,15 +89,13 @@ class Pad(QObject):
         self.want_grab = False
         self.grabbed = False
         self.muted_guide_events = 0
+        self.lost_events = False
         self.after_release = None
-        self.family = self._family()
-        self.buttons = self._button_map()
+        self.detected = self._family()
         self.absinfo = dict(self.device.capabilities().get(e.EV_ABS, []))
         self.axis_names = self._axis_map()
         self.trigger_names = self._trigger_map()
-        if self.trigger_names:
-            self.buttons.pop(e.BTN_TL2, None)
-            self.buttons.pop(e.BTN_TR2, None)
+        self.use_layout(layout)
         self.notifier = QSocketNotifier(self.device.fd, QSocketNotifier.Type.Read, self)
         self.notifier.activated.connect(self._read)
 
@@ -104,8 +105,19 @@ class Pad(QObject):
         named = (family for family, words in FAMILY_NAMES.items() if any(word in name for word in words))
         return known or FAMILY_DRIVERS.get(driver_name(self.device.path)) or next(named, "xbox")
 
+    def use_layout(self, layout):
+        for name in list(self.held):
+            self._set(name, False)
+        self.family = LAYOUTS.get(layout, self.detected)
+        self.buttons = self._button_map()
+        if self.trigger_names:
+            self.buttons.pop(e.BTN_TL2, None)
+            self.buttons.pop(e.BTN_TR2, None)
+
     @property
     def labels(self):
+        if self.family != "sony":
+            return self.family
         product = self.device.info.product if self.device and self.device.info.vendor == SONY else None
         return "ps4" if product in SHARE_PADS else "ps3" if product in SELECT_PADS else self.family
 
@@ -138,7 +150,7 @@ class Pad(QObject):
     def _read(self):
         try:
             for event in self.device.read():
-                self._handle(event)
+                self._receive(event)
         except BlockingIOError:
             pass
         except OSError:
@@ -146,6 +158,25 @@ class Pad(QObject):
             self.lost.emit(self)
             return
         self._apply_grab()
+
+    def _receive(self, event):
+        if event.type == e.EV_SYN and event.code == e.SYN_DROPPED:
+            self.lost_events = True
+        elif not self.lost_events:
+            self._handle(event)
+        elif event.type == e.EV_SYN and event.code == e.SYN_REPORT:
+            self.lost_events = False
+            self._catch_up()
+
+    def _catch_up(self):
+        self.muted_guide_events = 0
+        active = set(self.device.active_keys())
+        by_axis = set(DIRECTION_NAMES) if e.ABS_HAT0X in self.absinfo else set()
+        down = {name for code, name in self.buttons.items() if code in active}
+        for name in set(self.buttons.values()) - by_axis:
+            self._set(name, name in down)
+        for code in self.absinfo:
+            self._handle_axis(code, self.device.absinfo(code).value)
 
     def _handle(self, event):
         if event.type == e.EV_KEY and event.value in (0, 1):
@@ -244,6 +275,7 @@ class PadHub(QObject):
         self.shown_labels = LABELS["xbox"]
         self.rejected = set()
         self.grab = False
+        self.layout = ""
         self.scanner = QTimer(self, interval=1500)
         self.scanner.timeout.connect(self.scan)
 
@@ -257,7 +289,7 @@ class PadHub(QObject):
         known = {pad.device.path for pad in self.pads}
         for path in sorted(paths - known - self.rejected):
             try:
-                pad = Pad(path, self)
+                pad = Pad(path, self, self.layout)
             except ValueError:
                 self.rejected.add(path)
                 continue
@@ -312,8 +344,19 @@ class PadHub(QObject):
         self.last_used = pad
         self._refresh_labels()
 
+    def current(self):
+        return self.last_used or (self.pads[-1] if self.pads else None)
+
+    def set_layout(self, layout):
+        if layout == self.layout:
+            return
+        self.layout = layout
+        for pad in self.pads:
+            pad.use_layout(layout)
+        self._refresh_labels()
+
     def _refresh_labels(self):
-        pad = self.last_used or (self.pads[-1] if self.pads else None)
+        pad = self.current()
         labels = LABELS[pad.labels] if pad else self.shown_labels
         if labels is not self.shown_labels:
             self.shown_labels = labels

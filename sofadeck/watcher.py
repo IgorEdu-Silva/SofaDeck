@@ -27,6 +27,7 @@ class Watcher(QObject):
         self.count = 0
 
     def start(self):
+        self.pads.set_layout(self.load_preferences().layout)
         self.pads.start()
         self.count = len(self.pads.pads)
         self.pads.connectedChanged.connect(self._pads_changed)
@@ -42,6 +43,7 @@ class Watcher(QObject):
 
     def _pressed(self, _name):
         preferences = self.load_preferences()
+        self.pads.set_layout(preferences.layout)
         shortcut = set(preferences.shortcut)
         if not shortcut or not shortcut <= self.pads.held():
             return

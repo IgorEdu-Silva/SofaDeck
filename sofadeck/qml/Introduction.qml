@@ -42,7 +42,7 @@ Item {
         {
             visual: shortcuts,
             title: "Atalhos prontos para usar",
-            text: "Eles já vêm escolhidos. Para trocar ou ver todos os comandos, abra a seção Botões nas configurações."
+            text: "Eles já vêm escolhidos. Para trocar ou ver todos os comandos, abra Configurações e escolha a seção Controle."
         },
         {
             visual: guideButton,
@@ -222,20 +222,18 @@ Item {
         width: 590 * Theme.unit
         spacing: 22 * Theme.unit
 
-        Rectangle {
+        Item {
             id: cap
-            width: Math.max(150 * Theme.unit, symbol.implicitWidth + 36 * Theme.unit)
+            width: Math.max(150 * Theme.unit, symbol.implicitWidth)
             height: 64 * Theme.unit
-            radius: height / 2
-            color: Theme.raised
 
-            Text {
+            KeyCap {
                 id: symbol
                 anchors.centerIn: parent
                 text: command.key
-                color: Theme.text
-                font.pixelSize: 28 * Theme.unit
-                font.weight: Font.DemiBold
+                size: 64 * Theme.unit
+                plainSize: 64 * Theme.unit
+                letters: 28 * Theme.unit
             }
         }
 
@@ -366,22 +364,9 @@ Item {
     Component {
         id: guideButton
 
-        Rectangle {
-            width: Math.max(height, name.implicitWidth + 120 * Theme.unit)
-            height: 200 * Theme.unit
-            radius: height / 2
-            color: Theme.raised
-            border.width: 5 * Theme.unit
-            border.color: Theme.text
-
-            Text {
-                id: name
-                anchors.centerIn: parent
-                text: introduction.labels.guide
-                color: Theme.text
-                font.pixelSize: 64 * Theme.unit
-                font.weight: Font.Bold
-            }
+        KeyCap {
+            text: introduction.labels.guide
+            size: 260 * Theme.unit
         }
     }
 }

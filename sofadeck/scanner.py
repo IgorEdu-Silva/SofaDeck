@@ -30,6 +30,7 @@ EMULATORS = {
     "mgba": ("mGBA (Game Boy Advance)", "mgba", "mgba"),
     "snes9x": ("Snes9x (Super Nintendo)", "snes9x", "snes9x"),
     "bsnes": ("bsnes (Super Nintendo)", "bsnes", "bsnes"),
+    "rmg": ("RMG (Nintendo 64)", "rmg", "rmg"),
     "project64": ("Project64 (Nintendo 64)", "project64", "project64"),
     "mesen": ("Mesen (Nintendo)", "mesen", "mesen"),
     "flycast": ("Flycast (Dreamcast)", "flycast", "flycast"),
@@ -77,6 +78,7 @@ SKIPPED = {
     "plugins", "programdata", "qtplugins", "resources", "roms", "savedata", "saves", "screenshots", "shader", "sstates", "steamapps",
     "system volume information", "textures", "translations", "windows", "windowsapps", "winsxs",
 }
+FOREIGN = "-windows"
 SWEEP_DEPTH = 4
 CHOSEN_DEPTH = 7
 MOST_FOLDERS = 20000
@@ -112,6 +114,15 @@ def recognized(name, group):
     if stem.lower() == "dolphin" and ending not in PROGRAM_MARKS:
         return None
     return next((key for key in GROUPS[group] if PATTERNS[key].match(stem)), None)
+
+
+def emulator_key(app_id, command=()):
+    if app_id in EMULATORS:
+        return app_id
+    if app_id.endswith(FOREIGN):
+        return None
+    names = [app_id.rpartition(".")[2], *(Path(part).name for part in command[:1])]
+    return next((key for name in names if (key := recognized(name, "emuladores"))), None)
 
 
 def programs_in(root, group, depth, deadline):

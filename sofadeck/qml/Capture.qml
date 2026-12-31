@@ -23,15 +23,13 @@ Item {
         width: parent.width * 0.8
         spacing: 28 * Theme.unit
 
-        Text {
-            width: parent.width
+        KeyCap {
+            anchors.horizontalCenter: parent.horizontalCenter
             text: core.capturedText || "Aperte os botões juntos"
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.pixelSize: 64 * Theme.unit
-            font.weight: Font.Bold
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideRight
+            size: 96 * Theme.unit
+            plainSize: 96 * Theme.unit
+            letters: 64 * Theme.unit
+            bare: true
         }
 
         Text {

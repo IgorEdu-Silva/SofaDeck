@@ -9,6 +9,7 @@ from .sony_trophies import Archive, icon_name, presented, recorded
 HOME = CONFIG_HOME / "rpcs3"
 GAMES = HOME / "games.yml"
 HARD_DRIVE = HOME / "dev_hdd0"
+INPUT_CONFIGS = HOME / "input_configs"
 CONSOLE = "PlayStation 3"
 INSTALLED_GAMES = {"HG", "DG"}
 TEXT = 0x0204

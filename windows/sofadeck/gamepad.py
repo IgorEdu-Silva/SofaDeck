@@ -10,6 +10,7 @@ FAMILY_TYPES = {
     sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: "nintendo", sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: "nintendo",
     sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: "nintendo", sdl2.SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: "nintendo",
 }
+LAYOUTS = {"xbox": "xbox", "playstation": "sony", "nintendo": "nintendo"}
 STICK_THRESHOLD = 0.55
 STICK_RELEASE = 0.35
 DEADZONE = 0.18
@@ -42,6 +43,8 @@ BUTTONS = {
     sdl2.SDL_CONTROLLER_BUTTON_DPAD_RIGHT: "right",
 }
 
+FACE_BUTTONS = {sdl2.SDL_CONTROLLER_BUTTON_A, sdl2.SDL_CONTROLLER_BUTTON_B}
+
 AXES = {
     "lx": sdl2.SDL_CONTROLLER_AXIS_LEFTX, "ly": sdl2.SDL_CONTROLLER_AXIS_LEFTY,
     "rx": sdl2.SDL_CONTROLLER_AXIS_RIGHTX, "ry": sdl2.SDL_CONTROLLER_AXIS_RIGHTY,
@@ -70,22 +73,35 @@ class Pad(QObject):
     pressed = Signal(str)
     released = Signal(str)
 
-    def __init__(self, index, parent=None):
+    def __init__(self, index, parent=None, layout=""):
         super().__init__(parent)
         self.controller = sdl2.SDL_GameControllerOpen(index)
         if not self.controller:
             raise OSError(sdl2.SDL_GetError().decode(errors="replace"))
         self.identifier = sdl2.SDL_JoystickInstanceID(sdl2.SDL_GameControllerGetJoystick(self.controller))
         self.held = set()
+        self.waiting_release = set()
         self.axes = dict.fromkeys(AXES, 0.0)
         self.direction = None
         vendor = sdl2.SDL_GameControllerGetVendor(self.controller)
         product = sdl2.SDL_GameControllerGetProduct(self.controller) if vendor == SONY else None
         kind = sdl2.SDL_GameControllerGetType(self.controller)
-        self.family = {NINTENDO: "nintendo", SONY: "sony"}.get(vendor) or FAMILY_TYPES.get(kind, "xbox")
-        self.labels = "ps4" if product in SHARE_PADS else "ps3" if product in SELECT_PADS else self.family
+        self.product = product
+        self.detected = {NINTENDO: "nintendo", SONY: "sony"}.get(vendor) or FAMILY_TYPES.get(kind, "xbox")
+        self.use_layout(layout)
+
+    def use_layout(self, layout):
+        for name in list(self.held):
+            self._set(name, False)
+        self.waiting_release = {button for button in BUTTONS.keys() | FACE_BUTTONS if self._down(button)}
+        self.family = LAYOUTS.get(layout, self.detected)
+        variant = "ps4" if self.product in SHARE_PADS else "ps3" if self.product in SELECT_PADS else "sony"
+        self.labels = variant if self.family == "sony" else self.family
         south, east = ("back", "confirm") if self.family == "nintendo" else ("confirm", "back")
         self.buttons = {**BUTTONS, sdl2.SDL_CONTROLLER_BUTTON_A: south, sdl2.SDL_CONTROLLER_BUTTON_B: east}
+
+    def _down(self, button):
+        return bool(sdl2.SDL_GameControllerGetButton(self.controller, button))
 
     @property
     def attached(self):
@@ -93,7 +109,10 @@ class Pad(QObject):
 
     def read(self):
         for button, name in self.buttons.items():
-            self._set(name, bool(sdl2.SDL_GameControllerGetButton(self.controller, button)))
+            down = self._down(button)
+            if not down:
+                self.waiting_release.discard(button)
+            self._set(name, down and button not in self.waiting_release)
         for name, axis in AXES.items():
             position = max(-1.0, sdl2.SDL_GameControllerGetAxis(self.controller, axis) / AXIS_LIMIT)
             self.axes[name] = position if abs(position) > DEADZONE else 0.0
@@ -138,6 +157,7 @@ class PadHub(QObject):
         self.pads = []
         self.last_used = None
         self.shown_labels = LABELS["xbox"]
+        self.layout = ""
         self.reader = QTimer(self, interval=READ_INTERVAL)
         self.reader.timeout.connect(self._read)
         self.scanner = QTimer(self, interval=SCAN_INTERVAL)
@@ -157,7 +177,7 @@ class PadHub(QObject):
             if sdl2.SDL_JoystickGetDeviceInstanceID(index) in known or not sdl2.SDL_IsGameController(index):
                 continue
             try:
-                pad = Pad(index, self)
+                pad = Pad(index, self, self.layout)
             except OSError:
                 continue
             pad.pressed.connect(partial(self._pressed, pad))
@@ -210,8 +230,19 @@ class PadHub(QObject):
         self.last_used = pad
         self._refresh_labels()
 
+    def current(self):
+        return self.last_used or (self.pads[-1] if self.pads else None)
+
+    def set_layout(self, layout):
+        if layout == self.layout:
+            return
+        self.layout = layout
+        for pad in self.pads:
+            pad.use_layout(layout)
+        self._refresh_labels()
+
     def _refresh_labels(self):
-        pad = self.last_used or (self.pads[-1] if self.pads else None)
+        pad = self.current()
         labels = LABELS[pad.labels] if pad else self.shown_labels
         if labels is not self.shown_labels:
             self.shown_labels = labels

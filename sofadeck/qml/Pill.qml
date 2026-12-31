@@ -18,21 +18,12 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 16 * Theme.unit
 
-        Rectangle {
+        KeyCap {
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(height, key.implicitWidth + 20 * Theme.unit)
-            height: 40 * Theme.unit
-            radius: height / 2
-            color: pill.strong ? "#d6d1c8" : Theme.raised
-
-            Text {
-                id: key
-                anchors.centerIn: parent
-                text: pill.key
-                color: pill.strong ? Theme.base : Theme.text
-                font.pixelSize: 22 * Theme.unit
-                font.weight: Font.DemiBold
-            }
+            text: pill.key
+            plainSize: 40 * Theme.unit
+            plate: pill.strong ? "#d6d1c8" : Theme.raised
+            ink: pill.strong ? Theme.base : Theme.text
         }
 
         Text {

@@ -25,7 +25,7 @@ class OpenedBySystem:
         return
 
 
-def start(command, directory=""):
+def start(command, directory="", environment=None):
     address = command[1] if command[0] == OPENER else command[0]
     if "://" in address or address.startswith("shell:"):
         os.startfile(address)
@@ -33,7 +33,7 @@ def start(command, directory=""):
     folder = directory or str(Path(address).parent)
     try:
         return subprocess.Popen(
-            command, cwd=folder, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, stdin=subprocess.DEVNULL,
+            command, cwd=folder, env=environment, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as error:
         if error.winerror != NEEDS_PERMISSION:
@@ -59,8 +59,8 @@ class WindowsCore(Core):
         return self.screen.geometry()
 
     @staticmethod
-    def _start_process(app, command=None):
-        return start(command or app.launch_command(), app.directory)
+    def _start_process(app, command=None, environment=None):
+        return start(command or app.launch_command(), app.directory, environment)
 
     def _loading_targets(self):
         own = self.loading_app.window_keys

@@ -96,12 +96,13 @@ Item {
             spacing: 28 * Theme.unit
             visible: page.content.title === ""
 
-            Text {
+            KeyCap {
                 id: previous
                 anchors.verticalCenter: parent.verticalCenter
                 text: core.labels.l1
-                color: Theme.muted
-                font.pixelSize: 22 * Theme.unit
+                ink: Theme.muted
+                letters: 22 * Theme.unit
+                bare: true
             }
 
             Tabs {
@@ -111,11 +112,12 @@ Item {
                 onChosen: position => streaming.show(position)
             }
 
-            Text {
+            KeyCap {
                 anchors.verticalCenter: parent.verticalCenter
                 text: core.labels.r1
-                color: Theme.muted
-                font.pixelSize: 22 * Theme.unit
+                ink: Theme.muted
+                letters: 22 * Theme.unit
+                bare: true
             }
         }
 
