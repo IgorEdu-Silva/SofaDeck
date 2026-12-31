@@ -92,19 +92,30 @@ Item {
     readonly property string identifiedPad: core.settings.detectedPad
         ? layoutNames[core.settings.layout === "automatico" ? core.settings.detectedPad.replace("sony", "playstation") : core.settings.layout] : ""
     readonly property var setupNames: ({ sim: "Sim, configurar em todos", nao: "Não, eu mesmo configuro" })
-    readonly property var emulatorItems: [searchRow("emuladores")].concat([
+    readonly property var emulatorItems: [searchRow("emuladores")].concat(core.settings.consoles.length ? [{
+        name: "Navegação Big Picture nos emuladores", title: "Navegação Big Picture nos emuladores", icon: "input-gaming",
+        url: "Para emuladores sem suporte nativo. Mostra os jogos e as opções em uma tela feita para o controle",
+        value: core.settings.big_picture === "sim" ? "Sim" : "Não",
+        run: () => core.choose("big_picture", core.settings.big_picture === "sim" ? "nao" : "sim")
+    }] : []).concat([
         {
             name: "Configurar o controle nos emuladores", title: "Configurar o controle nos emuladores", icon: "input-gaming",
             url: identifiedPad ? "De acordo com o seu controle: " + identifiedPad : "De acordo com o controle que estiver conectado",
             value: core.settings.setup_pads === "sim" ? "Ligado" : "Desligado",
             run: () => choice.open("Configurar o controle em todos os seus emuladores?",
                 "Os emuladores em que você já configurou o controle não mudam", namedChoices("setup_pads", setupNames))
+        },
+        {
+            name: "Botões do menu do jogo", title: "Botões do menu do jogo", icon: "input-gaming",
+            url: "Durante o jogo do emulador, abrem o menu para salvar do jeito que está, carregar ou mudar opções",
+            value: core.settings.ps2MenuShortcut || "Nenhum", keys: true,
+            run: () => changePs2MenuShortcut()
         }
     ]).concat(core.settings.hasEmulatorGames ? [listGamesRow] : []).concat(core.gameSections.length && core.settings.hasEmulatorGames ? [{
         name: "Ordem dos jogos dos emuladores", title: "Ordem dos jogos dos emuladores", icon: "input-gaming",
         value: emulatorSortNames[emulatorSort],
         run: () => chooseEmulatorSort()
-    }, {
+    }] : []).concat((core.gameSections.length && core.settings.hasEmulatorGames) || core.settings.consoles.length ? [{
         name: "Baixar capas 3D dos jogos", title: "Baixar capas 3D dos jogos", icon: "input-gaming",
         url: "Imagens de " + core.settings.coverCredits,
         value: core.settings.covers === "sim" ? "Sim" : "Não",
@@ -114,7 +125,12 @@ Item {
         url: "Opcional, para jogos de PlayStation 1 e PlayStation 2",
         value: core.settings.account || "Desligado",
         run: () => core.manageAccount()
-    }] : [])
+    }] : []).concat(core.settings.consoles.map(emulator => ({
+        name: "Configurar o " + emulator.name, title: "Configurar o " + emulator.name, icon: emulator.icon,
+        url: "Imagem, som, pastas de jogos e outras opções do emulador",
+        value: "Abrir",
+        run: () => core.configureEmulator(emulator.id)
+    })))
     readonly property var padItems: [
         {
             name: "Layout do controle", title: "Layout do controle", icon: "input-gaming",
@@ -388,6 +404,16 @@ Item {
         ])
     }
 
+    function changePs2MenuShortcut() {
+        const choices = [
+            { title: "Escolher outros botões", run: () => core.capturePs2MenuShortcut() },
+            { title: "Voltar ao padrão (" + core.labels.select + " + " + core.labels.back + ")", run: () => core.resetPs2MenuShortcut() }
+        ]
+        if (core.settings.ps2MenuShortcut)
+            choices.push({ title: "Não usar botões", run: () => core.clearPs2MenuShortcut() })
+        choice.open("Botões do menu do jogo", core.settings.ps2MenuShortcut, choices)
+    }
+
     function changeCloseShortcut() {
         if (!core.settings.closeShortcut) {
             core.captureCloseShortcut()
@@ -436,7 +462,8 @@ Item {
         }
 
         function onCloseUnfinished(name) {
-            menu.askToForceClose(name)
+            if (core.view === "menu")
+                menu.askToForceClose(name)
         }
     }
 

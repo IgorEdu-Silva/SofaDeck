@@ -10,19 +10,23 @@ from evdev import ecodes as e
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
-from . import artwork, controls, power, recomp, scanner, search, startup
+from . import artwork, controls, pcsx2, power, recomp, scanner, search, startup
 from .achievements import KEY_PAGE, SYSTEMS
 from .bugs import BugSender
 from .button_symbols import symbols
 from .catalog import (
-    APPS, CHOOSABLE, EMULATORS, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, STORES, Game, browser_app,
+    APPS, CHOOSABLE, EMULATORS, GAME_SECTIONS, GAMES, MOUSE, PAD, RECOMP_LAUNCHER, STORES, Game, browser_app, console_name,
 )
+from .consoles.hub import ConsoleHub
 from .covers import CREDITS, Covers
 from .gamepad import EXTRA_LABELS
 from .paths import PACKAGE
 from .scan import ProgramSearch, subfolders
 from .showcase import RETRO, Showcase
-from .preferences import COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, OPENINGS, PAD_LAYOUTS, PAD_SETUPS, SIZES, SORTS
+from .preferences import (
+    BIG_PICTURES, COVERS, EMULATOR_SORTS, FILTERS, MODE_SHORTCUT, OPENINGS,
+    PAD_LAYOUTS, PAD_SETUPS, PS2_MENU_SHORTCUT, SIZES, SORTS,
+)
 from .screens import Screens
 from .spotify import library as music_library
 from .streaming import SERVICES
@@ -34,6 +38,9 @@ KEYBOARD = "teclado"
 LOADING = "carregando"
 STREAMING = "streaming"
 MUSIC = "musica"
+CONSOLE = "console"
+WINE_SETUP = "wineboot.exe"
+PAUSE = "pausa"
 MUSIC_START_LIMIT = 60
 
 DIRECTIONS = {"left", "right", "up", "down"}
@@ -68,6 +75,9 @@ COVERED_WINDOW_LIMIT = 90
 USAGE_TICK = 30000
 RECENT_LIMIT = 12
 PLACE_DELAY = 100
+PS2_MENU_DELAY = 150
+PS2_KEY_HOLD = 120
+PS2_HINT_DELAY = 1500
 CLOSE_HOLD = 1000
 CLOSE_CHECK = 250
 CLOSE_LIMIT = 3
@@ -75,7 +85,7 @@ CLOSE_LIMIT = 3
 SOUNDS = {**dict.fromkeys(DIRECTIONS | {"l1", "r1"} | TRIGGERS, "mover"), "confirm": "confirmar", "north": "confirmar", "back": "voltar"}
 CHOICES = {"sort": SORTS, "filter": FILTERS, "size": tuple(SIZES), "sounds": (True, False), "opening": OPENINGS, "stick": (True, False),
            "list_games": (True, False), "skip_setup": (True, False), "emulator_sort": EMULATOR_SORTS, "covers": COVERS, "layout": PAD_LAYOUTS,
-           "setup_pads": PAD_SETUPS}
+           "setup_pads": PAD_SETUPS, "big_picture": BIG_PICTURES}
 
 OPENING_GROUPS = (GAMES, EMULATORS, STORES, APPS)
 OPENING_LIMIT = 4
@@ -158,7 +168,7 @@ class Core(QObject):
         self.returned_app = None
         self._view = HIDDEN
         self.keyboard_return = HIDDEN
-        self._keyboard = {"title": "", "submits": True}
+        self._keyboard = {"title": "", "submits": True, "text": ""}
         self._open_windows = []
         self._leaving = False
         self._opening = catalog.preferences.opening != "desligada"
@@ -184,6 +194,9 @@ class Core(QObject):
         self.followed_app = None
         self.followed = set()
         self.placed_window = None
+        self.screened = set()
+        self.ps2_menu = QTimer(self, singleShot=True, interval=PS2_MENU_DELAY)
+        self.ps2_menu.timeout.connect(self._open_ps2_menu)
         self.away_since = None
         self.followed_closed_at = 0.0
         self.keyboard_target = None
@@ -220,6 +233,8 @@ class Core(QObject):
         self.program_search = ProgramSearch(self)
         self.program_search.finished.connect(self._programs_found)
         self.known_programs = set()
+
+        self.console_hub = ConsoleHub(self)
 
         self.repeat = QTimer(self)
         self.repeat.timeout.connect(self._repeat)
@@ -313,7 +328,7 @@ class Core(QObject):
         if not path:
             return self._app_item(app)
         if not app.library:
-            return None
+            return self.console_hub.saved_item(app, path, name)
         game = self.catalog.game(app, path)
         if not game and not (Path(path).is_absolute() and Path(path).exists()):
             return None
@@ -323,7 +338,7 @@ class Core(QObject):
         return {
             "id": game.app.id, "key": game.id, "name": game.name, "icon": game.app.icon, "path": game.path,
             "library": False, "category": GAMES, "cover": game.cover, "hero": game.hero, "detail": self.usage.text(game.id),
-            "section": game.section, "console": game.app.library.CONSOLE,
+            "section": game.section, "console": console_name(game.app),
             "achievements": self._achievements_kind(game),
         }
 
@@ -527,7 +542,7 @@ class Core(QObject):
                 continue
             if search.matches(text, app.name):
                 found.append(self._app_item(app))
-            if app.library:
+            if app.library or self.console_hub.supports(app):
                 found += [self._game_item(game) for game in self.catalog.games(app) if search.matches(text, game.name)]
         return sorted(found, key=lambda item: search.order(text, item["name"]))
 
@@ -544,6 +559,7 @@ class Core(QObject):
         self.window_details = windows
         self._tuck_music_away()
         self._follow_windows()
+        self._place_new_full_screen()
         self._uncover(next((window for window in windows if window["active"] and not window["minimized"]), None))
         listed = []
         for window in windows:
@@ -577,6 +593,91 @@ class Core(QObject):
     def _place_streaming(self):
         if self.streaming_window:
             self.windows.focus(self.streaming_window, self.screen.name() if self.screen else "")
+
+    @Property(QObject, constant=True)
+    def console(self):
+        return self.console_hub
+
+    @Slot(str)
+    def configureEmulator(self, app_id):
+        app = self.catalog.apps.get(app_id)
+        if app and self.console_hub.supports(app):
+            self.open_console(app, in_settings=True)
+
+    def open_console(self, app, in_settings=False):
+        if not self.console_hub.plays(app):
+            if self.streaming.service:
+                self.streaming.close()
+            self.current = None
+            self.foreign_title = ""
+        self.sound.emit("abrir")
+        self.console_hub.open(app, in_settings)
+        self._set_view(CONSOLE)
+
+    @Slot()
+    def leaveConsole(self):
+        self._set_view(PAUSE if self.console_hub.waits else MENU)
+
+    @Slot()
+    def searchConsole(self):
+        self.type_for_console("console_search", f"Buscar em {self.console_hub.console.title}", "")
+
+    def type_for_console(self, target, title, text):
+        self._open_keyboard(target, title, text=text)
+
+    def show_console_pause(self):
+        if self._view == HIDDEN and self.console_hub.session:
+            self._set_view(PAUSE)
+
+    def hide_console_pause(self, mouse=False):
+        self.mode = MOUSE if mouse else PAD
+        self._set_view(HIDDEN)
+
+    @Slot()
+    def continueGame(self):
+        self.hide_console_pause()
+
+    def is_followed(self, app):
+        return self._view == HIDDEN and self.followed_app is app
+
+    def is_full_screen(self, app):
+        return any(window["fullScreen"] and self._belongs_to_session(window, app) for window in self.window_details)
+
+    def has_window(self, app):
+        return any(self._belongs_to_session(window, app) for window in self.window_details)
+
+    def _belongs_to_session(self, window, app):
+        return self._belongs(window, app) or (self.followed_app is app and window["id"] in self.followed)
+
+    def spawn_console_game(self, app, path, name, command, picture, full_screen):
+        self._prepare_game(app, path, name)
+        self.mode = PAD if full_screen else MOUSE
+        self._spawn(app, command, name, picture)
+        self.console_hub.started(self.loading_process)
+
+    def spawn_console_original(self, app):
+        self._use(app)
+        self.mode = MOUSE
+        self.launch_key, self.launch_name = app.id, app.name
+        self.launched_at = time.monotonic()
+        self._spawn(app)
+        self.console_hub.started(self.loading_process)
+
+    def save_preferences(self):
+        try:
+            self.catalog.preferences.save()
+        except OSError as error:
+            self._warn("Não foi possível salvar", error.strerror)
+
+    def _view_after(self, app):
+        session = self.console_hub.session
+        if not session or session.app is not app:
+            return MENU
+        self.console_hub.ended()
+        if not session.from_console:
+            return MENU
+        self.console_hub.open(app)
+        return CONSOLE
 
     def _open_service(self, app):
         self._unfollow()
@@ -950,12 +1051,13 @@ class Core(QObject):
         self._unfollow()
         self._count_usage()
         self.windows.minimize_all()
-        if self._view not in (MENU, LOADING):
-            self._set_view(MENU)
+        returning = self._view_after(self.returned_app)
+        if self._view not in (MENU, LOADING, CONSOLE) and not (self._view == KEYBOARD and self.keyboard_return == CONSOLE):
+            self._set_view(returning)
 
     def _uncover(self, window):
         recent = self.returned_at is not None and time.monotonic() - self.returned_at < COVERED_WINDOW_LIMIT
-        if self._view != MENU or not recent or not window or not window["fullScreen"] or not self._is_fresh(window):
+        if self._view not in (MENU, CONSOLE) or not recent or not window or not window["fullScreen"] or not self._is_fresh(window):
             return
         self.returned_at = None
         self._follow(self.returned_app, window["id"])
@@ -1036,11 +1138,16 @@ class Core(QObject):
 
     def _loading_targets(self):
         app = self.loading_app
-        fresh = [window for window in self.window_details if window["id"] not in self.windows_before_launch]
+        fresh = [
+            window for window in self.window_details
+            if window["id"] not in self.windows_before_launch and window["windowClass"].lower() != WINE_SETUP
+        ]
         if app.steam_game:
             return [window for window in fresh if window["windowClass"].lower() != "steam"]
         if app.game:
             return [window for window in fresh if window["windowClass"].lower() != RECOMP_LAUNCHER] or fresh
+        if self.console_hub.plays(app):
+            return [window for window in self.window_details if window in fresh or (self._belongs(window, app) and window["fullScreen"])]
         if app.native or app.library:
             return [
                 window for window in self.window_details
@@ -1056,7 +1163,7 @@ class Core(QObject):
         if self.loading_first_window is None:
             self.loading_first_window = now
         full = next((window for window in targets if window["fullScreen"]), None)
-        waits_for_fullscreen = self.loading_app.native or self.loading_app.library
+        waits_for_fullscreen = self.loading_app.native or self.loading_app.library or self.console_hub.plays(self.loading_app)
         if full or not waits_for_fullscreen or now - self.loading_first_window > LOADING_FULLSCREEN_WAIT:
             return full or targets[-1]
         return None
@@ -1088,8 +1195,26 @@ class Core(QObject):
     def _is_emulator(app):
         return app.id != RECOMP_LAUNCHER and bool(app.library or scanner.emulator_key(app.id, app.command))
 
-    def _place(self, window_id):
-        monitor = self.catalog.preferences.monitor
+    def _plays_as_emulator(self, app):
+        return self._is_emulator(app) or app.category == EMULATORS
+
+    def _screen_for(self, app):
+        chosen = self.catalog.preferences.monitor
+        if chosen or not app or not self._is_emulator(app):
+            return chosen
+        return self.screen.name() if self.screen else ""
+
+    def _place_new_full_screen(self):
+        app = self.followed_app
+        if self._view != HIDDEN or not app or not self._is_emulator(app):
+            return
+        for window in self.window_details:
+            if window["active"] and window["fullScreen"] and window["id"] in self.followed - self.screened:
+                self.screened.add(window["id"])
+                self.windows.focus(window["id"], self._screen_for(app))
+
+    def _place(self, window_id, app):
+        monitor = self._screen_for(app)
         self.placed_window = window_id if monitor else None
         self.windows.focus(window_id, monitor)
 
@@ -1101,18 +1226,21 @@ class Core(QObject):
     def _place_again(self):
         window_id, self.placed_window = self.placed_window, None
         if window_id in self.followed:
-            self.windows.focus(window_id, self.catalog.preferences.monitor)
+            self.windows.focus(window_id, self._screen_for(self.followed_app))
 
     def _reveal(self, window):
         self.loading_check.stop()
-        self._place(window["id"])
+        if self._plays_as_emulator(self.loading_app):
+            QTimer.singleShot(PS2_HINT_DELAY, self._announce_game_menu)
+        self._place(window["id"], self.loading_app)
         self._follow(self.loading_app, window["id"])
         self._set_view(HIDDEN)
+        self.console_hub.revealed()
 
     def _abandon_loading(self, reason):
         name = self._loading["name"]
         self.launch_key = None
-        self._set_view(MENU)
+        self._set_view(self._view_after(self.loading_app))
         self._warn(name, reason)
 
     @Property("QVariantList", constant=True)
@@ -1196,6 +1324,8 @@ class Core(QObject):
         self._stop_repeat()
         self.viewChanged.emit()
         self._sync()
+        if view == HIDDEN:
+            self.console_hub.shown_again()
 
     def _labels_changed(self):
         self.stateChanged.emit()
@@ -1231,11 +1361,65 @@ class Core(QObject):
         if name == FULL_SCREEN_PRESSED and FULL_SCREEN_HELD in self.pads.held() and self._site_on_screen():
             self.output.tap(e.KEY_F11)
             return
+        if self._asks_ps2_menu(name):
+            self.ps2_menu.start()
+            return
         self._route(name)
 
     def _site_on_screen(self):
         playing = self.streaming.player and not self.streaming.service.local
         return not self._view and bool(self.streaming_window) and bool(self.streaming.signing_in or playing)
+
+    @staticmethod
+    def _is_ps2(app):
+        return bool(app) and scanner.emulator_key(app.id, app.command) == pcsx2.ID
+
+    def _asks_ps2_menu(self, name):
+        wanted = set(self.catalog.preferences.ps2_menu_shortcut)
+        pressed = name in wanted and wanted <= self.pads.held()
+        return pressed and self._view == HIDDEN and bool(self.followed_app) and self._plays_as_emulator(self.followed_app)
+
+    def _has_game_menu(self, app):
+        return self._is_ps2(app) or self.console_hub.plays(app)
+
+    def _open_ps2_menu(self):
+        if self._view == HIDDEN and self.console_hub.plays(self.followed_app):
+            self.console_hub.pause()
+            return
+        if self._view != HIDDEN or not self.followed_app:
+            return
+        if not self._is_ps2(self.followed_app):
+            self._warn(*self._without_game_menu(self.followed_app))
+            return
+        keys = pcsx2.menu_keys()
+        if keys:
+            for key in keys:
+                self.output.key(key, True)
+            QTimer.singleShot(PS2_KEY_HOLD, lambda: self._release_keys(keys))
+        else:
+            self._warn("O menu do PCSX2 está sem tecla", "Nos atalhos do PCSX2, escolha uma tecla para abrir o menu de pausa")
+
+    def _release_keys(self, keys):
+        for key in reversed(keys):
+            self.output.key(key, False)
+
+    def _without_game_menu(self, app):
+        close = self._button_text(self.catalog.preferences.close_shortcut)
+        leave = f"Para fechar, segure {close}" if close else ""
+        name = app.name.partition(" (")[0]
+        if self.console_hub.supports(app):
+            return "O menu rápido só funciona nos jogos abertos pelo SofaDeck", leave
+        return f"O {name} não suporta o menu rápido do jogo", leave
+
+    def _announce_game_menu(self):
+        app, shortcut = self.followed_app, self.catalog.preferences.ps2_menu_shortcut
+        session = self.console_hub.session
+        if self._view != HIDDEN or not app or not shortcut or (session and session.app is app and session.tip):
+            return
+        if self._has_game_menu(app):
+            self.hint.emit(app.icon, f"{self._button_text(shortcut)} abre o menu rápido do jogo", "Salve, carregue ou feche o jogo")
+        else:
+            self.hint.emit(app.icon, *self._without_game_menu(app))
 
     def _watch_close(self, name):
         wanted = set(self.catalog.preferences.close_shortcut)
@@ -1273,7 +1457,7 @@ class Core(QObject):
         self._signal_group(process, signal.SIGTERM)
         self.current = None
         self.foreign_title = ""
-        self._set_view(MENU)
+        self._set_view(self._view_after(app))
 
     def _start_closing(self, windows, name, icon, process=None, announced=False):
         self.closing = {
@@ -1322,7 +1506,7 @@ class Core(QObject):
             self._warn("Não foi possível fechar", self.closing["name"])
         elif self._view == HIDDEN or not (running or self._closable_pids()):
             self.close_check.stop()
-        elif self._view == MENU:
+        elif self._view in (MENU, CONSOLE):
             self.close_check.stop()
             self.closeUnfinished.emit(self.closing["name"])
 
@@ -1428,10 +1612,10 @@ class Core(QObject):
         if direction:
             self._route(direction)
 
-    def _open_keyboard(self, target, title, submits=True):
+    def _open_keyboard(self, target, title, submits=True, text=""):
         self.keyboard_target = target
         self.keyboard_return = self._view
-        self._keyboard = {"title": title, "submits": submits}
+        self._keyboard = {"title": title, "submits": submits, "text": text}
         self._set_view(KEYBOARD)
 
     @Slot(str, bool)
@@ -1446,6 +1630,10 @@ class Core(QObject):
             self._set_view(STREAMING)
             if text.strip():
                 self.streaming.search(text.strip())
+            return
+        if target in ("console", "console_search"):
+            self._set_view(CONSOLE)
+            (self.console_hub.receive if target == "console" else self.console_hub.filter_games)(text)
             return
         if target in ("account_name", "account_key"):
             self._set_view(MENU)
@@ -1501,6 +1689,9 @@ class Core(QObject):
         else:
             self.toast.emit("input-mouse", "Modo mouse e teclado", self.currentName)
 
+    def warn(self, title, detail=""):
+        self._warn(title, detail)
+
     def _warn(self, title, detail=""):
         self.toast.emit("dialog-warning", title, detail or "")
 
@@ -1532,7 +1723,12 @@ class Core(QObject):
     @Slot(str, str, str)
     def launchGame(self, app_id, path, name):
         app = self.catalog.apps.get(app_id)
-        if not app or not app.library:
+        if not app:
+            return
+        if not app.library and self.console_hub.supports(app):
+            self.windows.activate(app.window_keys, lambda found: self._console_game_activated(app, path, name, found))
+            return
+        if not app.library:
             return
         game = self.catalog.game(app, path)
         picture = {"cover": game.cover, "hero": game.hero} if game else {}
@@ -1553,6 +1749,14 @@ class Core(QObject):
 
         self.windows.activate(app.window_keys, start)
 
+    def _console_game_activated(self, app, path, name, found):
+        if not found:
+            self.console_hub.start(app, path, name, from_console=False)
+            return
+        self._follow_open(app)
+        self._set_view(HIDDEN)
+        self.toast.emit(app.icon, "Feche-o para trocar de jogo", f"{app.name} já está aberto")
+
     def _prepare_game(self, app, path, name):
         self._use(app)
         self.mode = PAD
@@ -1570,7 +1774,7 @@ class Core(QObject):
             self.mode = PAD
             self._follow_open(opened["app"], window["id"])
             self._set_view(HIDDEN)
-            self._place(window["id"])
+            self._place(window["id"], opened["app"])
             return
         self._apply_skip_setup(app.game)
         self._prepare_game(app, app.game, name)
@@ -1600,11 +1804,14 @@ class Core(QObject):
             "shortcut": self._button_text(preferences.shortcut),
             "modeShortcut": self._button_text(preferences.mode_shortcut),
             "closeShortcut": self._button_text(preferences.close_shortcut),
+            "ps2MenuShortcut": self._button_text(preferences.ps2_menu_shortcut),
             "sounds": preferences.sounds,
             "opening": preferences.opening,
             "stick": preferences.stick,
             "layout": preferences.layout,
             "setup_pads": preferences.setup_pads,
+            "big_picture": preferences.big_picture,
+            "consoles": self.console_hub.configurable(self.catalog.apps.values()),
             "detectedPad": self.pads.current().detected if self.pads.current() else "",
             "sort": preferences.sort,
             "filter": preferences.filter,
@@ -1791,6 +1998,19 @@ class Core(QObject):
         self._change_setting("close_shortcut", [])
 
     @Slot()
+    def clearPs2MenuShortcut(self):
+        self._change_setting("ps2_menu_shortcut", [])
+
+    @Slot()
+    def resetPs2MenuShortcut(self):
+        if self._may_open_ps2_menu_with(set(PS2_MENU_SHORTCUT)):
+            self._change_setting("ps2_menu_shortcut", list(PS2_MENU_SHORTCUT))
+
+    @Slot()
+    def capturePs2MenuShortcut(self):
+        self.captureShortcut("ps2_menu_shortcut")
+
+    @Slot()
     def resetModeShortcut(self):
         if self._may_toggle_with(set(MODE_SHORTCUT)):
             self._change_setting("mode_shortcut", list(MODE_SHORTCUT))
@@ -1832,7 +2052,24 @@ class Core(QObject):
         if self.capture_name == "shortcut" and set(shortcut) == set(self.catalog.preferences.close_shortcut):
             self._warn("Esses botões já fecham o programa aberto")
             return
+        if self.capture_name == "ps2_menu_shortcut":
+            if not self._may_open_ps2_menu_with(set(shortcut)):
+                return
+        elif set(shortcut) == set(self.catalog.preferences.ps2_menu_shortcut):
+            self._warn("Escolha outros botões", "Esses já abrem o menu do jogo")
+            return
         self._change_setting(self.capture_name, shortcut)
+
+    def _may_open_ps2_menu_with(self, buttons):
+        preferences = self.catalog.preferences
+        taken = [set(used) for used in (preferences.shortcut, preferences.close_shortcut, preferences.mode_shortcut) if used]
+        if "guide" in buttons:
+            self._warn("Escolha outros botões", f"O {self._button_text(['guide'])} já abre o menu")
+        elif any(buttons <= used or used <= buttons for used in taken):
+            self._warn("Escolha outros botões", "Esses já são usados por outro atalho")
+        else:
+            return True
+        return False
 
     def _may_toggle_with(self, buttons):
         close = set(self.catalog.preferences.close_shortcut)
@@ -1893,6 +2130,10 @@ class Core(QObject):
             self.windows.activate(app.window_keys, lambda found: self._activated(app, found))
 
     def _activated(self, app, found):
+        if not found and self.catalog.preferences.big_picture == "sim" and self.console_hub.supports(app):
+            self.launch_key = None
+            self.open_console(app)
+            return
         if not found:
             self._spawn(app)
             return
@@ -1940,7 +2181,7 @@ class Core(QObject):
             self.loading_process = self._start_process(app, command, self._prepare_pad(app))
         except OSError as error:
             self._warn(f"Não foi possível abrir {app.name}", error.strerror)
-            self._set_view(MENU)
+            self._set_view(self._view_after(app))
 
     def _use(self, app):
         if self.streaming.service:
@@ -2003,7 +2244,7 @@ class Core(QObject):
         self.foreign_title = ""
         self.mode = MOUSE
         if self._view == HIDDEN:
-            self._set_view(MENU)
+            self._set_view(self._view_after(self.followed_app))
         else:
             self._sync()
 

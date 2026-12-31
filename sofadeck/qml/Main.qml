@@ -5,7 +5,7 @@ import org.kde.layershell as LayerShell
 Window {
     id: root
 
-    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": streaming.view.television ? television : catalogue, "musica": songs })
+    readonly property var pages: ({ "menu": menu, "teclado": keyboard, "carregando": loading, "streaming": streaming.view.television ? television : catalogue, "musica": songs, "console": emulator, "pausa": gamePause })
     readonly property bool open: core.view !== "" && !core.leaving
     property string shownView: "menu"
     property bool moving: false
@@ -60,6 +60,7 @@ Window {
         }
 
         function onViewChanged() {
+            const previous = root.shownView
             if (core.view !== "")
                 root.shownView = core.view
             if (core.view === "carregando")
@@ -68,6 +69,10 @@ Window {
                 keyboard.reset()
             else if (core.view === "menu")
                 menu.reset()
+            else if (core.view === "console" && previous !== "teclado")
+                emulator.reset()
+            else if (core.view === "pausa")
+                gamePause.reset()
         }
 
         function onScreenChanged() {
@@ -117,7 +122,7 @@ Window {
         Rectangle {
             anchors.fill: parent
             color: Theme.background
-            opacity: root.shownView === "teclado" ? 0.9 : 1
+            opacity: root.shownView === "pausa" ? 0 : root.shownView === "teclado" ? 0.9 : 1
         }
 
         Item {
@@ -135,6 +140,8 @@ Window {
             Page { current: root.shownView === "streaming" && !streaming.view.television; Streaming { id: catalogue; anchors.fill: parent } }
             Page { current: root.shownView === "streaming" && streaming.view.television === true; Tv { id: television } }
             Page { current: root.shownView === "musica"; Music { id: songs; anchors.fill: parent } }
+            Page { current: root.shownView === "console"; Console { id: emulator; anchors.fill: parent } }
+            Page { current: root.shownView === "pausa"; ConsolePause { id: gamePause; anchors.fill: parent } }
             Page { current: root.shownView === "teclado"; Keyboard { id: keyboard; anchors.fill: parent } }
             Page {
                 id: loadingPage

@@ -9,10 +9,12 @@ EMULATOR_SORTS = ("agrupado", "nome", "console")
 COVERS = ("sim", "nao")
 OPENINGS = ("um_de_cada", "sorteio", "desligada")
 PAD_SETUPS = ("sim", "nao")
+BIG_PICTURES = ("sim", "nao")
 PAD_LAYOUTS = ("automatico", "xbox", "playstation", "nintendo")
 SIZES = {"pequeno": 0.85, "normal": 1.0, "grande": 1.12}
 MODE_SHORTCUT = ["select", "start"]
 CLOSE_SHORTCUT = ["select", "r1"]
+PS2_MENU_SHORTCUT = ["select", "back"]
 DEFAULT_PATH = CONFIG_HOME / "sofadeck" / "preferencias.json"
 
 
@@ -28,6 +30,13 @@ class Preferences:
         self.shortcut = [str(item) for item in self._typed(data, "atalho_do_controle", list)]
         self.close_shortcut = [str(item) for item in self._typed({"botoes_para_fechar": CLOSE_SHORTCUT, **data}, "botoes_para_fechar", list)]
         self.mode_shortcut = [str(item) for item in self._typed(data, "botoes_para_alternar", list)] or list(MODE_SHORTCUT)
+        self.ps2_menu_shortcut = [
+            str(item) for item in self._typed({"botoes_do_menu_do_ps2": PS2_MENU_SHORTCUT, **data}, "botoes_do_menu_do_ps2", list)
+        ]
+        self.game_folders = {
+            str(key): [str(folder) for folder in folders]
+            for key, folders in self._typed(data, "pastas_de_jogos", dict).items() if isinstance(folders, list)
+        }
         self.accepted = [str(item) for item in self._typed(data, "apps_aceitos", list)]
         self.pins = [
             {"chave": str(pin["chave"]), "nome": str(pin["nome"])}
@@ -43,6 +52,7 @@ class Preferences:
         self.stick = data.get("navegar_com_analogico") is not False
         self.layout = self._one_of(data, "layout_do_controle", PAD_LAYOUTS)
         self.setup_pads = self._one_of(data, "configurar_controle_nos_emuladores", PAD_SETUPS)
+        self.big_picture = self._one_of(data, "big_picture_nos_emuladores", BIG_PICTURES)
         self.introduced = self._typed(data, "apresentacao_vista", bool)
         self.list_games = self._typed(data, "jogos_dos_emuladores_na_lista", bool)
         self.skip_setup = self._typed(data, "ir_direto_para_o_jogo", bool)
@@ -99,6 +109,8 @@ class Preferences:
             "atalho_do_controle": self.shortcut,
             "botoes_para_fechar": self.close_shortcut,
             "botoes_para_alternar": self.mode_shortcut,
+            "botoes_do_menu_do_ps2": self.ps2_menu_shortcut,
+            "pastas_de_jogos": self.game_folders,
             "apps_aceitos": self.accepted,
             "fixados": self.pins,
             "ordem": self.sort,
@@ -110,6 +122,7 @@ class Preferences:
             "navegar_com_analogico": self.stick,
             "layout_do_controle": self.layout,
             "configurar_controle_nos_emuladores": self.setup_pads,
+            "big_picture_nos_emuladores": self.big_picture,
             "apresentacao_vista": self.introduced,
             "jogos_dos_emuladores_na_lista": self.list_games,
             "ir_direto_para_o_jogo": self.skip_setup,

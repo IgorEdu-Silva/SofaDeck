@@ -8,8 +8,8 @@ from PySide6.QtCore import QStandardPaths
 
 from . import emulators, identity, registry, shell, stores, win32
 from .catalog import (
-    APPS, CHOOSABLE, EMULATORS, GAMES, HEROIC_ID, MUSIC_IDS, NATIVE_MODES, OTHERS, STORES, WEB_APP, App, Catalog,
-    adjust_ps4, found_programs, store_games, streaming_apps,
+    APPS, CHOOSABLE, EMULATORS, GAMES, HEROIC_ID, MUSIC_IDS, OTHERS, STORES, WEB_APP, App, Catalog,
+    adjust_ps4, found_programs, native_mode, store_games, streaming_apps,
 )
 
 START_MENU = "Microsoft/Windows/Start Menu/Programs"
@@ -111,7 +111,7 @@ def shortcut_app(path, hidden=False):
         id=app_id, name="Spotify" if app_id in MUSIC_IDS else path.stem, icon=_custom_icon(link.icon, target),
         command=[target, *shell.split_arguments(link.arguments)], category=category,
         window_keys=_window_keys(app_id, target, link.arguments), directory=directory if Path(directory).is_dir() else "",
-        hidden=hidden, native=NATIVE_MODES.get(app_id))
+        hidden=hidden, native=native_mode(app_id, [target], category))
 
 
 def cached_shortcut(path, hidden=False):

@@ -13,7 +13,7 @@ Item {
     property string text: ""
 
     function reset() {
-        text = ""
+        text = core.keyboard.text
         shifted = false
         symbolic = false
         row = 1

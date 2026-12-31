@@ -51,6 +51,10 @@ NATIVE_MODES = {
     "org.duckstation.DuckStation": NativeMode(("-bigpicture", "-fullscreen")),
     "rpcs3": NativeMode(("--big-picture",)),
     shadps4.ID: NativeMode(("-b",)),
+    "ppsspp": NativeMode(("--fullscreen",)),
+    "flycast": NativeMode(("-config", "window:fullscreen=yes")),
+    "retroarch": NativeMode(("--fullscreen",)),
+    "xemu": NativeMode(("-full-screen",)),
 }
 
 HEROIC_ID = "com.heroicgameslauncher.hgl"
@@ -139,7 +143,7 @@ class Game:
 
     @property
     def console(self):
-        return self.app.library.CONSOLE
+        return console_name(self.app)
 
     @property
     def shelf(self):
@@ -152,6 +156,18 @@ class Game:
     @property
     def section(self):
         return RECOMPILED if self.app.id == RECOMP_LAUNCHER else EMULATED
+
+
+def console_name(app):
+    if app.library:
+        return app.library.CONSOLE
+    name = scanner.PROGRAMS.get(scanner.emulator_key(app.id, app.command), (app.name,))[0]
+    return name.partition("(")[2].rstrip(")") or name
+
+
+def native_mode(app_id, command, category):
+    key = scanner.emulator_key(app_id, command) if category == EMULATORS else None
+    return NATIVE_MODES.get(app_id) or NATIVE_MODES.get(key)
 
 
 def parse_exec(line):
@@ -201,17 +217,17 @@ def build_app(app_id, path):
         command = ["konsole", "-e", *command]
     if match := STEAM_GAME.search(" ".join(command)):
         window_keys.add(f"steam_app_{match.group(1)}")
-    categories = set(entry.get("Categories", "").split(";"))
+    category = categorize(app_id, set(entry.get("Categories", "").split(";")), command)
     return App(
         id=app_id,
         name="Spotify" if app_id in MUSIC_IDS else entry.get("Name", app_id),
         icon=entry.get("Icon", ""),
         command=command,
-        category=categorize(app_id, categories, command),
+        category=category,
         window_keys=window_keys,
         directory=entry.get("Path", ""),
         hidden=entry.get("NoDisplay", "").lower() == "true",
-        native=NATIVE_MODES.get(app_id),
+        native=native_mode(app_id, command, category),
     )
 
 
@@ -263,10 +279,10 @@ def found_programs(entries, apps):
         if not group or key in apps or str(path).lower() in known or not places.runs_here(path):
             continue
         name, icon, _ = scanner.PROGRAMS[key]
-        app_id = places.id_of(key, path, group)
+        app_id, command, category = places.id_of(key, path, group), places.command_of(path), EMULATORS if group == "emuladores" else STORES
         found[app_id] = App(
-            app_id, name, places.icon_of(icon, path), places.command_of(path), EMULATORS if group == "emuladores" else STORES,
-            places.window_keys(key, path), directory=str(path.parent), native=NATIVE_MODES.get(app_id))
+            app_id, name, places.icon_of(icon, path), command, category,
+            places.window_keys(key, path), directory=str(path.parent), native=native_mode(app_id, command, category))
     return found
 
 
@@ -340,6 +356,7 @@ class Catalog:
         self.apps = {}
         self.found_games = {}
         self.games_found_in = None
+        self.scanned_games = lambda app: []
         self.reload()
 
     def reload(self):
@@ -376,6 +393,8 @@ class Catalog:
         return next((app for app in self.apps.values() if app.music), None)
 
     def games(self, app):
+        if not app.library:
+            return [Game(app, game["name"], game["path"], game["cover"]) for game in self.scanned_games(app)]
         if self.games_found_in is not self.apps:
             self.games_found_in = self.apps
             self.found_games = {}
@@ -384,7 +403,7 @@ class Catalog:
                 Game(app, game["name"], game["path"], game.get("cover", ""), game.get("hero", ""), code=game.get("code", ""),
                      source=game.get("source", ""), fallback=game.get("fallback", ""),
                      needs_cover=game.get("needs_cover", not game.get("cover")))
-                for game in (app.library.games() if app.library else [])
+                for game in app.library.games()
             ]
         return self.found_games[app.id]
 

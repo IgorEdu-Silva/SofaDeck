@@ -77,6 +77,7 @@ def command_of(path):
     if path.suffix.lower() != ".exe":
         return [str(path)]
     home = wine_home_of(path) or WINE_HOME
+    home.parent.mkdir(parents=True, exist_ok=True)
     return ["env", f"WINEPREFIX={home}", "WINEDLLOVERRIDES=mscoree,mshtml=", "wine", str(path)]
 
 

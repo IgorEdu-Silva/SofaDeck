@@ -25,6 +25,7 @@ MARKS = str.maketrans("", "", "™®©")
 SWITCH = "Nintendo Switch"
 SWITCH_REGIONS = ("US", "EN")
 REGIONS = {"E": ("EN", "US"), "U": ("US", "EN"), "J": ("JA", "EN")}
+CODE_REGIONS = {"E": ("US", "EN"), "P": ("EN", "US"), "J": ("JA", "US")}
 TIMEOUT = 15000
 PARALLEL = 4
 HEIGHT = 878
@@ -120,6 +121,14 @@ def front_from(picture):
     painter.drawImage(QRectF(0, (812 - height) / 2, 700, height), picture)
     painter.end()
     return front
+
+
+SHELVES = {
+    "Wii": (("cover3D", "png", None), ("cover", "png", box)),
+    "Wii U": (("cover3D", "png", None), ("coverHQ", "jpg", box), ("coverM", "jpg", box)),
+    "Nintendo DS": (("coverHQ", "jpg", box), ("coverM", "jpg", box), ("coverS", "png", box)),
+    "Nintendo 3DS": (("coverHQ", "jpg", box), ("coverM", "jpg", box)),
+}
 
 
 class Covers(QObject):
@@ -233,6 +242,11 @@ class Covers(QObject):
             regions = REGIONS.get(game.code[2:3], ("US", "EN", "JA"))
             return [(f"{FRONTS}/ps3/{size}/{region}/{game.code}.jpg", box)
                     for region in regions for size in ("coverHQ", "coverM")]
+        if game.console in SHELVES:
+            regions = CODE_REGIONS.get(game.code[3:4], ("EN", "US", "JA"))
+            return [
+                (f"{FRONTS}/{game.shelf}/{kind}/{region}/{game.code}.{ending}", shape)
+                for kind, ending, shape in SHELVES[game.console] for region in regions]
         if game.console == SWITCH:
             codes = (self.switch_names or {}).get(key_of(game.name), [])[:SWITCH_TRIES]
             cartridges = [(f"{FRONTS}/switch/cart/{region}/{code}.png", None) for code in codes for region in SWITCH_REGIONS]

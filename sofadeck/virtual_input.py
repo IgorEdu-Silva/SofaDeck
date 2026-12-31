@@ -4,13 +4,15 @@ from evdev import UInput
 from evdev import ecodes as e
 from PySide6.QtCore import QTimer
 
+from .consoles.keys import TYPED
+
 POINTER_SPEED = 1500
 SCROLL_SPEED = 14
 HI_RES_STEP = 120
 DEVICE_NAME = "SofaDeck Mouse e Teclado"
 KEYS = [
     e.BTN_LEFT, e.BTN_RIGHT, e.KEY_ENTER, e.KEY_ESC, e.KEY_BACKSPACE, e.KEY_UP, e.KEY_DOWN,
-    e.KEY_LEFT, e.KEY_RIGHT, e.KEY_LEFTCTRL, e.KEY_V, e.KEY_SPACE, e.KEY_F, e.KEY_F11,
+    e.KEY_LEFT, e.KEY_RIGHT, e.KEY_LEFTCTRL, e.KEY_V, e.KEY_SPACE, *TYPED,
 ]
 
 
